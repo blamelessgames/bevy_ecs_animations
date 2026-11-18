@@ -90,6 +90,9 @@ git commit -F "$TEMP_MSG"
 
 # Create the annotated release tag.
 git tag -a "$TAG" -m "Release $VERSION"
+
+cargo publish --workspace --dry-run
+
 git switch -
 git branch -D "$BRANCH"
 

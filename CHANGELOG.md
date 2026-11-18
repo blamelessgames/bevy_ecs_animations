@@ -1,5 +1,8 @@
 # Changes
 
+### 0.20.3
+- configure animations to start at a particular elapsed time on the context clock using `start_at`
+
 ### 0.20.2
 The time and precision release!
 - added a registration variant to specify the `Time` context used by an animation type. You can run your animation on whichever clock you desire, regardless of the default context of the schedule
