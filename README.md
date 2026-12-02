@@ -6,10 +6,6 @@
 
 An ECS approach to procedural animation in the Bevy engine
 
-## Deprecation notice!
-The `AnimationConfiguration::start_at` function has been renamed to `start_after`. In a future release, the `start_at` function
-will be repurposed to configure an absolute timestamp for starting the animation.
-
 ## What is it?
 This crate gives you a lightweight, opinionated timeline manager with minimal ceremony. You define a normal `Component` that implements the `Animation` trait, add it to the app with `add_animation`, and insert instances on entities you want to animate.
 

@@ -343,3 +343,128 @@ fn test_basics() {
 
     // the rest is handled in examples, which are more fun to maintain and verify
 }
+
+#[test]
+fn test_start_at() {
+    let mut state = super::InternalAnimationState::<TestAnimation>::default();
+    state.reset(duration(1.0).start_at(1.0).repeat(2));
+
+    let mut time = Time::<()>::default();
+
+    // Before start_at: no tick
+    time.advance_by(Duration::from_millis(400));
+    assert!(state.tick(&time).is_none());
+
+    // Exactly at start_at (elapsed == 1.0s): no zero-delta tick
+    time.advance_by(Duration::from_millis(600));
+    assert!(state.tick(&time).is_none());
+
+    // Next frame starts cleanly with full dt
+    time.advance_by(Duration::from_millis(250));
+    let tick = state.tick(&time).expect("should tick after start_at");
+    assert_eq!(tick.time, Duration::from_millis(250));
+    assert_eq!(tick.delta, Duration::from_millis(250));
+    assert!(!tick.finished);
+
+    // Finish first repetition
+    time.advance_by(Duration::from_millis(750));
+    let tick = state.tick(&time).expect("should finish first repetition");
+    assert_eq!(tick.time, Duration::from_secs(1));
+    assert_eq!(tick.delta, Duration::from_millis(750));
+    assert!(tick.finished);
+    state.repetition_finished();
+
+    // Second repetition runs immediately without re-waiting
+    time.advance_by(Duration::from_millis(500));
+    let tick = state.tick(&time).expect("should tick second repetition");
+    assert_eq!(tick.time, Duration::from_millis(500));
+    assert_eq!(tick.delta, Duration::from_millis(500));
+    assert_eq!(tick.repetition, 2);
+    assert!(!tick.finished);
+
+    // Straddling start_at trims dt to elapsed - start_at
+    state.reset(duration(1.0).start_at_time(Duration::from_millis(1200)));
+    time = Time::<()>::default();
+    time.advance_by(Duration::from_secs(1));
+    assert!(state.tick(&time).is_none());
+    time.advance_by(Duration::from_millis(500));
+    let tick = state.tick(&time).expect("should tick on straddle");
+    assert_eq!(tick.time, Duration::from_millis(300));
+    assert_eq!(tick.delta, Duration::from_millis(300));
+    assert!(!tick.finished);
+
+    // start_at in the past starts immediately with this frame's dt (no fast-forward)
+    state.reset(duration(1.0).start_at_f64(0.5));
+    let tick = state.tick(&time).expect("past start_at starts immediately");
+    assert_eq!(tick.time, Duration::from_millis(500));
+    assert_eq!(tick.delta, Duration::from_millis(500));
+    assert!(!tick.finished);
+
+    // Zero-duration animation does not finish on the exact start_at boundary frame
+    state.reset(duration(0.0).start_at(2.0));
+    time.advance_by(Duration::from_millis(500)); // elapsed = 2.0s
+    assert!(state.tick(&time).is_none());
+    time.advance_by(Duration::from_millis(16)); // elapsed = 2.016s
+    let tick = state
+        .tick(&time)
+        .expect("should finish on first positive frame after start_at");
+    assert_eq!(tick.time, Duration::ZERO);
+    assert_eq!(tick.delta, Duration::ZERO);
+    assert!(tick.finished);
+}
+
+#[test]
+fn test_delay_by_and_start_exclusivity() {
+    let mut state = super::InternalAnimationState::<TestAnimation>::default();
+
+    // delay_by -> start_at overrides delay_by
+    state.reset(
+        duration(1.0)
+            .delay_by(5.0)
+            .start_at_time(Duration::from_millis(500)),
+    );
+    let mut time = Time::<()>::default();
+    time.advance_by(Duration::from_millis(500));
+    assert!(state.tick(&time).is_none());
+    time.advance_by(Duration::from_millis(200));
+    let tick = state
+        .tick(&time)
+        .expect("start_at should override delay_by");
+    assert_eq!(tick.time, Duration::from_millis(200));
+    assert_eq!(tick.delta, Duration::from_millis(200));
+
+    // start_at -> delay_by overrides start_at
+    state.reset(
+        duration(1.0)
+            .start_at_f64(5.0)
+            .delay_by_time(Duration::from_millis(300))
+            .repeat(2),
+    );
+    let mut time = Time::<()>::default();
+    time.advance_by(Duration::from_millis(300));
+    assert!(state.tick(&time).is_none()); // exact boundary stays in delay
+    time.advance_by(Duration::from_millis(400));
+    let tick = state
+        .tick(&time)
+        .expect("delay_by should override start_at");
+    assert_eq!(tick.time, Duration::from_millis(400));
+    assert_eq!(tick.delta, Duration::from_millis(400));
+    time.advance_by(Duration::from_millis(600));
+    let tick = state.tick(&time).expect("should finish repetition 1");
+    assert!(tick.finished);
+    state.repetition_finished();
+    time.advance_by(Duration::from_millis(100));
+    let tick = state.tick(&time).expect("repetition 2 should not re-delay");
+    assert_eq!(tick.time, Duration::from_millis(100));
+    assert_eq!(tick.repetition, 2);
+
+    // start_at -> start_immediately overrides start_at
+    state.reset(duration(1.0).start_at(10.0).start_immediately());
+    let mut time = Time::<()>::default();
+    time.advance_by(Duration::from_millis(100));
+    let tick = state
+        .tick(&time)
+        .expect("start_immediately should override start_at");
+    assert_eq!(tick.time, Duration::from_millis(100));
+    assert_eq!(tick.delta, Duration::from_millis(100));
+}

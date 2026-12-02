@@ -18,18 +18,25 @@ use crate::core::AnimationTickState;
 /// You can do a lot more.
 ///
 /// The animation usually starts when the timeline starts, at 0.0 seconds. You can set a different
-/// start time if you need one. The system will begin receiving ticks when the timeline
-/// reaches this start time, and it will continue ticking for `duration` seconds, so your
-/// tick system will receive t values running from `start->duration + start`
+/// start time on the timeline if you need one via [`start_after`](Self::start_after). The system
+/// will begin receiving ticks when the timeline reaches this point, and it will continue ticking
+/// for `duration` seconds, so your tick system will receive t values running from `start->duration + start`
 /// ```
 /// # use bevy_ecs_animations::AnimationConfiguration;
-/// AnimationConfiguration::from(4.0).start_at(2.0);
+/// AnimationConfiguration::from(4.0).start_after(2.0);
 /// ```
 /// You can also delay the timeline. The delay counts down before the timeline starts. Nothing about your ticks
 /// changes, except the plugin doesn't start your timeline for `delay` seconds.
 /// ```
 /// # use bevy_ecs_animations::AnimationConfiguration;
 /// AnimationConfiguration::from(4.0).delay_by(2.0);
+/// ```
+/// Alternatively, you can schedule the timeline to start at a specific elapsed timestamp on the
+/// animation's context clock (mutually exclusive with [`delay_by`](Self::delay_by) and
+/// [`start_immediately`](Self::start_immediately)).
+/// ```
+/// # use bevy_ecs_animations::AnimationConfiguration;
+/// AnimationConfiguration::from(4.0).start_at(2.0);
 /// ```
 /// So by default, the timeline starts immediately, sending ticks to your tick system,
 /// and it gets t values running from `0.0->duration`, and you can move this around.
@@ -41,8 +48,8 @@ use crate::core::AnimationTickState;
 /// ```
 /// This bears some explanation. Your tick method will now receive t values in reverse order,
 /// but everything else proceeds forward (time's arrow is uncompromising on this). What this means is first,
-/// any delay counts down, then the timeline ticks silently for `start` seconds, then your tick method will
-/// be invoked, receiving t values from `start + duration->start`.
+/// any configured wait (`delay_by` or `start_at`) expires, then the timeline ticks silently for `start_after`
+/// seconds, then your tick method will be invoked, receiving t values from `start_after + duration->start_after`.
 ///
 /// By default, animations have 1 repetition, but you can ask for more.
 /// ```
@@ -211,7 +218,8 @@ impl AnimationConfiguration {
     }
 
     /// Configure the animation to start immediately. This is the default. This is mutually exclusive
-    /// with delayed started and configured timestamp starts.
+    /// with delayed starts and configured timestamp starts.
+    #[inline]
     pub const fn start_immediately(mut self) -> Self {
         self.start = Start::Immediately;
         self
@@ -226,7 +234,7 @@ impl AnimationConfiguration {
     pub const fn start_at(mut self, start: f32) -> Self {
         assert!(
             start.is_finite() && start >= 0.0,
-            "Delay must be finite and cannot be negative"
+            "Start must be finite and cannot be negative"
         );
         self.start = Start::At(TimeValue::F32(start));
         self
@@ -241,7 +249,7 @@ impl AnimationConfiguration {
     pub const fn start_at_f64(mut self, start: f64) -> Self {
         assert!(
             start.is_finite() && start >= 0.0,
-            "Delay must be finite and cannot be negative"
+            "Start must be finite and cannot be negative"
         );
         self.start = Start::At(TimeValue::F64(start));
         self
@@ -454,22 +462,6 @@ pub(super) enum ResolvedStart {
     Immediately,
     At(Duration),
     WithDelay(Duration),
-}
-
-impl ResolvedStart {
-    pub(super) fn delay(&self) -> Duration {
-        match self {
-            ResolvedStart::WithDelay(delay) => *delay,
-            _ => Duration::ZERO,
-        }
-    }
-
-    pub(super) fn start_at(&self) -> Duration {
-        match self {
-            ResolvedStart::At(at) => *at,
-            _ => Duration::ZERO,
-        }
-    }
 }
 
 #[derive(Debug, Copy, Clone)]

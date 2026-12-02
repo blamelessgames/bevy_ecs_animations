@@ -670,36 +670,35 @@ impl<A> InternalAnimationState<A> {
 impl<A: Animation> InternalAnimationState<A> {
     fn tick(&mut self, time: &Time) -> Option<Tick<A>> {
         let delta_in = time.delta();
-        // paused and finished animations do nothing, zero-delta frames do nothing,
+        // paused and finished animations do nothing, zero-delta frames do nothing
         if self.state.paused || self.state.finished || delta_in <= Duration::ZERO {
             return None;
         }
 
-        let start_at = self.configuration.start.start_at();
-        let elapsed = time.elapsed();
-        if start_at > elapsed {
-            return None;
-        }
-        let delta_in = if start_at <= elapsed - delta_in {
-            delta_in
-        } else {
-            elapsed - start_at
-        };
+        let delta = match self.configuration.start {
+            ResolvedStart::Immediately => delta_in,
+            ResolvedStart::At(start_at) => {
+                let elapsed = time.elapsed();
+                if start_at >= elapsed {
+                    return None;
+                }
+                delta_in.min(elapsed - start_at)
+            }
+            ResolvedStart::WithDelay(delay) => {
+                // first, treat delay as being entirely outside the timeline
+                // return until we've sunk it all, be sure to account for leftover dt
+                // this behavior may become configurable
+                let in_delay = self.total_elapsed < delay;
+                self.total_elapsed += delta_in;
 
-        let delay = self.configuration.start.delay();
-
-        // first, treat delay as being entirely outside the timeline
-        // return until we've sunk it all, be sure to account for leftover dt
-        // this behavior may become configurable
-        let in_delay = self.total_elapsed < delay;
-        self.total_elapsed += delta_in;
-
-        let delta = if in_delay && self.total_elapsed <= delay {
-            return None;
-        } else if in_delay {
-            self.total_elapsed - delay
-        } else {
-            delta_in
+                if in_delay && self.total_elapsed <= delay {
+                    return None;
+                } else if in_delay {
+                    self.total_elapsed - delay
+                } else {
+                    delta_in
+                }
+            }
         };
 
         // now we get to  ask configuration for what really happened!
