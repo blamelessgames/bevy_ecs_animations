@@ -2,7 +2,7 @@
 //! onto a shared beat on the context clock.
 use std::f32::consts::TAU;
 
-use bevy::{color::palettes::css::*, prelude::*};
+use bevy::{color::palettes::css::*, prelude::*, sprite_render::AlphaMode2d};
 use bevy_ecs_animations::*;
 
 const BEAT_INTERVAL: f64 = 2.0;
@@ -96,7 +96,11 @@ fn spawn_pulse(
     commands.spawn((
         BeatPulse(start_at),
         Mesh2d(assets.dot.clone()),
-        MeshMaterial2d(materials.add(ColorMaterial::from_color(beat_color(beat_index)))),
+        MeshMaterial2d(materials.add(ColorMaterial {
+            color: beat_color(beat_index),
+            alpha_mode: AlphaMode2d::Blend,
+            ..default()
+        })),
         Transform::from_translation(pos.extend(0.0)).with_scale(Vec3::splat(0.25)),
     ));
 }
@@ -121,7 +125,11 @@ fn startup(
     commands.spawn((
         Metronome,
         Mesh2d(meshes.add(Annulus::new(42.0, 48.0))),
-        MeshMaterial2d(materials.add(ColorMaterial::from_color(Color::from(WHITE)))),
+        MeshMaterial2d(materials.add(ColorMaterial {
+            color: Color::from(WHITE),
+            alpha_mode: AlphaMode2d::Blend,
+            ..default()
+        })),
     ));
 
     // Seed an initial ring of pulses all targeting the first beat
