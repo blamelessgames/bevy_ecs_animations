@@ -543,13 +543,15 @@ impl Default for AnimationState {
 }
 
 impl AnimationState {
-    fn repetition_finished(&mut self) {
-        self.repetitions_remaining -= 1;
-        if self.repetitions_remaining == 0 {
+    fn repetition_finished(&mut self) -> bool {
+        if self.repetitions_remaining <= 1 {
+            self.repetitions_remaining = 0;
             self.finished = true;
+            false
         } else {
+            self.repetitions_remaining -= 1;
             self.elapsed = Duration::ZERO;
-            //self.last_dt = 0.0;
+            true
         }
     }
 
@@ -632,6 +634,12 @@ impl<A> From<&InternalAnimationState<A>> for AnimationState {
 }
 
 impl<A> InternalAnimationState<A> {
+    fn repetition_finished(&mut self) {
+        if self.state.repetition_finished() {
+            self.just_repeated = true;
+        }
+    }
+
     fn finished(&self) -> bool {
         self.state.finished
     }
@@ -654,16 +662,26 @@ impl<A> InternalAnimationState<A> {
             paused: configuration.paused,
             configuration,
         };
-        // duration is always finite and positive so this is safe
-        self.inv_duration = configuration.duration.as_secs_f64().recip();
+        // duration is always finite and non-negative so this is safe
+        self.inv_duration = if configuration.duration.is_zero() {
+            0.0
+        } else {
+            configuration.duration.as_secs_f64().recip()
+        };
     }
 
     fn finish(&mut self) {
-        // if you're running at more than 1000 fps you're gonna get a few frames which seems fine
-        self.state.elapsed = (self.state.configuration.duration
-            + self.state.configuration.start_after)
-            - Duration::from_millis(1);
-        self.state.repetitions_remaining = 0;
+        if self.state.finished {
+            return;
+        }
+        self.state.paused = false;
+        self.state.configuration.start = ResolvedStart::Immediately;
+        self.state.elapsed = self
+            .state
+            .configuration
+            .start_after
+            .saturating_add(self.state.configuration.duration);
+        self.state.repetitions_remaining = 1;
     }
 }
 
@@ -689,7 +707,7 @@ impl<A: Animation> InternalAnimationState<A> {
                 // return until we've sunk it all, be sure to account for leftover dt
                 // this behavior may become configurable
                 let in_delay = self.total_elapsed < delay;
-                self.total_elapsed += delta_in;
+                self.total_elapsed = self.total_elapsed.saturating_add(delta_in);
 
                 if in_delay && self.total_elapsed <= delay {
                     return None;
@@ -710,16 +728,25 @@ impl<A: Animation> InternalAnimationState<A> {
         else {
             // if None, we're outside the ticking range, just accumulate
             // self.state.last_dt = dt;
-            self.state.elapsed += delta;
+            self.state.elapsed = self.state.elapsed.saturating_add(delta);
             return None;
         };
         // otherwise accumulate what might be trimmed
         // self.state.last_dt = dt;
-        self.state.elapsed += delta;
+        self.state.elapsed = self.state.elapsed.saturating_add(delta);
         let t = time.as_secs_f32();
         let dt = delta.as_secs_f32();
-        let normalized_t =
-            ((time - self.configuration.start_after).as_secs_f64() * self.inv_duration) as f32;
+        let normalized_t = if self.configuration.duration.is_zero() {
+            match self.configuration.mode {
+                PlaybackMode::Forward => 1.0,
+                PlaybackMode::Reverse => 0.0,
+            }
+        } else {
+            (time
+                .saturating_sub(self.configuration.start_after)
+                .as_secs_f64()
+                * self.inv_duration) as f32
+        };
 
         Some(Tick {
             t,

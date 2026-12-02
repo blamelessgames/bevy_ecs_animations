@@ -433,8 +433,8 @@ enum TimeValue {
 impl TimeValue {
     fn resolve(&self) -> Duration {
         match *self {
-            TimeValue::F32(secs) => Duration::from_secs_f32(secs),
-            TimeValue::F64(secs) => Duration::from_secs_f64(secs),
+            TimeValue::F32(secs) => Duration::try_from_secs_f32(secs).unwrap_or(Duration::MAX),
+            TimeValue::F64(secs) => Duration::try_from_secs_f64(secs).unwrap_or(Duration::MAX),
             TimeValue::Duration(duration) => duration,
         }
     }
@@ -507,19 +507,19 @@ impl ResolvedConfiguration {
     /// for the animation's tick method, and also determines if it finished, or if there's no reason
     /// to tick
     pub(super) fn t(&self, elapsed: Duration, dt: Duration) -> Option<AnimationTickState> {
-        let end = self.start_after + self.duration;
-        let now = elapsed + dt;
-        let (produced_now, produced_end) = match self.mode {
-            PlaybackMode::Forward => (now, end),
-            PlaybackMode::Reverse => ((end - elapsed) + self.start_after - dt, self.start_after),
-        };
+        let end = self.start_after.saturating_add(self.duration);
+        let now = elapsed.saturating_add(dt);
 
         // if it's over, say so
         if now >= end {
+            let produced_end = match self.mode {
+                PlaybackMode::Forward => end,
+                PlaybackMode::Reverse => self.start_after,
+            };
             // adjust the dt
             Some(AnimationTickState {
                 time: produced_end,
-                delta: end - elapsed,
+                delta: end.saturating_sub(elapsed),
                 finished: true,
             })
         // if its still before the start, say so
@@ -527,6 +527,10 @@ impl ResolvedConfiguration {
             None
         // otherwise everything is great!
         } else {
+            let produced_now = match self.mode {
+                PlaybackMode::Forward => now,
+                PlaybackMode::Reverse => self.start_after.saturating_add(end - now),
+            };
             Some(AnimationTickState {
                 time: produced_now,
                 delta: dt,

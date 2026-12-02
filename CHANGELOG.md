@@ -1,7 +1,7 @@
 # Changes
 
 ### 0.20.4
-- who knows!
+- bugfixes: timeline edge cases, finish() state handling, and AnimationRepeated events
 
 ### 0.20.3
 - configure animations to start at a particular elapsed time on the context clock using `start_at`

@@ -530,3 +530,219 @@ fn test_post_tick_skips_inactive_without_aborting() {
     assert!(app.world().get_entity(finishing).is_err());
     assert!(app.world().get_entity(waiting).is_ok());
 }
+
+#[test]
+fn test_reverse_playback_overshoot_without_start_after() {
+    let c = duration(4.0).play_in_reverse().resolve();
+    let tick = c
+        .t(Duration::from_millis(3900), Duration::from_millis(500))
+        .expect("overshooting reverse animation should still produce final tick");
+    assert_eq!(tick.time, Duration::ZERO);
+    assert_eq!(tick.delta, Duration::from_millis(100));
+    assert!(tick.finished);
+
+    let mut state = super::InternalAnimationState::<TestAnimation>::default();
+    state.reset(duration(4.0).play_in_reverse());
+    let mut time = Time::<()>::default();
+    time.advance_by(Duration::from_millis(3900));
+    let tick = state.tick(&time).unwrap();
+    assert!(!tick.finished);
+    assert_float_eq!(tick.normalized_t, 0.025, abs <= 1e-5);
+
+    time.advance_by(Duration::from_millis(500));
+    let tick = state.tick(&time).unwrap();
+    assert!(tick.finished);
+    assert_eq!(tick.time, Duration::ZERO);
+    assert_eq!(tick.delta, Duration::from_millis(100));
+    assert_float_eq!(tick.normalized_t, 0.0, abs <= 1e-6);
+}
+
+#[test]
+fn test_zero_duration_normalized_t() {
+    let mut state = super::InternalAnimationState::<TestAnimation>::default();
+    let mut time = Time::<()>::default();
+    time.advance_by(Duration::from_millis(16));
+
+    state.reset(duration(0.0));
+    let tick = state.tick(&time).unwrap();
+    assert!(tick.finished);
+    assert_eq!(tick.normalized_t, 1.0);
+
+    state.reset(duration(0.0).play_in_reverse());
+    let tick = state.tick(&time).unwrap();
+    assert!(tick.finished);
+    assert_eq!(tick.normalized_t, 0.0);
+
+    state.reset(duration(0.0).start_after(1.0));
+    time.advance_by(Duration::from_secs(1));
+    let tick = state.tick(&time).unwrap();
+    assert!(tick.finished);
+    assert_eq!(tick.time, Duration::from_secs(1));
+    assert_eq!(tick.normalized_t, 1.0);
+}
+
+#[test]
+fn test_large_duration_saturates_without_overflow() {
+    let mut state = super::InternalAnimationState::<TestAnimation>::default();
+    let mut time = Time::<()>::default();
+    time.advance_by(Duration::from_secs(1));
+
+    state.reset(duration_time(Duration::MAX).start_after(1.0));
+    let tick = state.tick(&time).unwrap();
+    assert!(!tick.finished);
+    assert_eq!(tick.time, Duration::from_secs(1));
+
+    state.reset(duration(f32::MAX));
+    let tick = state.tick(&time).unwrap();
+    assert!(!tick.finished);
+
+    state.finish();
+    let tick = state.tick(&time).unwrap();
+    assert!(tick.finished);
+    assert_eq!(tick.delta, Duration::ZERO);
+    assert_eq!(tick.normalized_t, 1.0);
+}
+
+#[derive(Component)]
+struct ConfigurableAnim(AnimationConfiguration);
+
+impl Animation for ConfigurableAnim {
+    fn system() -> (impl bevy_ecs::schedule::ScheduleLabel, TickSystemConfigs) {
+        (Update, (|| {}).into_configs())
+    }
+
+    fn configuration(&self) -> impl Into<AnimationConfiguration> {
+        self.0
+    }
+}
+
+#[test]
+fn test_animation_repeated_and_finished_events() {
+    #[derive(Resource, Default)]
+    struct Counts {
+        repeated: usize,
+        finished: usize,
+    }
+
+    let mut app = App::new();
+    app.add_plugins(TimePlugin)
+        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+            100,
+        )))
+        .init_resource::<Counts>()
+        .add_animation::<ConfigurableAnim>()
+        .add_observer(
+            |_: On<AnimationRepeated<ConfigurableAnim>>, mut counts: ResMut<Counts>| {
+                counts.repeated += 1;
+            },
+        )
+        .add_observer(
+            |_: On<AnimationFinished<ConfigurableAnim>>, mut counts: ResMut<Counts>| {
+                counts.finished += 1;
+            },
+        );
+
+    // 3 repetitions of 100ms -> 2 repeated events, 1 finished event
+    app.world_mut().spawn(ConfigurableAnim(
+        duration_time(Duration::from_millis(100)).repeat(3),
+    ));
+
+    // 1st update has delta=0; 3 more frames complete all 3 repetitions
+    for _ in 0..4 {
+        app.update();
+    }
+
+    let counts = app.world().resource::<Counts>();
+    assert_eq!(counts.repeated, 2);
+    assert_eq!(counts.finished, 1);
+
+    // 1 repetition should only fire finished, never repeated
+    app.world_mut().resource_mut::<Counts>().repeated = 0;
+    app.world_mut().resource_mut::<Counts>().finished = 0;
+    app.world_mut()
+        .spawn(ConfigurableAnim(duration_time(Duration::from_millis(100))));
+
+    for _ in 0..2 {
+        app.update();
+    }
+
+    let counts = app.world().resource::<Counts>();
+    assert_eq!(counts.repeated, 0);
+    assert_eq!(counts.finished, 1);
+}
+
+#[test]
+fn test_finish_edge_cases() {
+    let mut state = super::InternalAnimationState::<TestAnimation>::default();
+    let mut time = Time::<()>::default();
+    time.advance_by(Duration::from_millis(16));
+
+    // Sub-millisecond, zero-duration, paused, delayed, repeating, reverse
+    for cfg in [
+        duration(0.0),
+        duration_time(Duration::from_micros(200)),
+        duration(1.0).play_in_reverse(),
+        duration(1.0).start_paused(true),
+        duration(1.0).delay_by(10.0),
+        duration(1.0).repeat(3),
+    ] {
+        state.reset(cfg);
+        let expected_rep = state.repetitions();
+        state.finish();
+        let tick = state
+            .tick(&time)
+            .expect("finished animation should emit final tick");
+        assert!(tick.finished);
+        assert_eq!(tick.repetition, expected_rep);
+        assert_eq!(tick.delta, Duration::ZERO);
+        state.repetition_finished();
+        assert!(state.finished());
+
+        // Calling finish() after already finished is a no-op
+        state.finish();
+        assert!(state.finished());
+        assert!(state.tick(&time).is_none());
+    }
+
+    // End-to-end via Commands::finish on a paused, delayed, repeating animation
+    #[derive(Resource, Default)]
+    struct Counts {
+        repeated: usize,
+        finished: usize,
+    }
+
+    let mut app = App::new();
+    app.add_plugins(TimePlugin)
+        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+            16,
+        )))
+        .init_resource::<Counts>()
+        .add_animation::<ConfigurableAnim>()
+        .add_observer(
+            |_: On<AnimationRepeated<ConfigurableAnim>>, mut counts: ResMut<Counts>| {
+                counts.repeated += 1;
+            },
+        )
+        .add_observer(
+            |_: On<AnimationFinished<ConfigurableAnim>>, mut counts: ResMut<Counts>| {
+                counts.finished += 1;
+            },
+        );
+
+    let entity = app
+        .world_mut()
+        .spawn(ConfigurableAnim(
+            duration(5.0).delay_by(10.0).start_paused(true).repeat(3),
+        ))
+        .id();
+
+    app.update();
+    app.world_mut()
+        .commands()
+        .finish::<ConfigurableAnim>(entity);
+    app.update();
+
+    let counts = app.world().resource::<Counts>();
+    assert_eq!(counts.repeated, 0);
+    assert_eq!(counts.finished, 1);
+}
