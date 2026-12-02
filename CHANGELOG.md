@@ -2,6 +2,7 @@
 
 ### 0.20.3
 - configure animations to start at a particular elapsed time on the context clock using `start_at`
+- fix a bug where inactive animations could cause active animations to skip ticks
 
 ### 0.20.2
 The time and precision release!
