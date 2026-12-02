@@ -18,5 +18,6 @@ build = false
 proc-macro = true
 
 [dependencies]
+proc-macro-crate.workspace = true
 quote.workspace = true
 syn.workspace = true

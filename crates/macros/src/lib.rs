@@ -1,9 +1,21 @@
 use proc_macro::TokenStream;
-use quote::quote;
+use quote::{ToTokens, quote};
 use syn::{
-    FnArg, GenericArgument, ItemFn, Meta, PatType, PathArguments, Signature, Token, Type, TypePath,
-    TypeReference, TypeTuple, parse_macro_input, punctuated::Punctuated,
+    FnArg, GenericArgument, GenericParam, ItemFn, Meta, PatType, PathArguments, Signature, Token,
+    Type, TypePath, TypeReference, TypeTuple, parse_macro_input, punctuated::Punctuated,
 };
+
+fn crate_path() -> syn::Path {
+    match proc_macro_crate::crate_name("bevy_ecs_animations") {
+        Ok(proc_macro_crate::FoundCrate::Itself) | Err(_) => {
+            syn::parse_quote!(::bevy_ecs_animations)
+        }
+        Ok(proc_macro_crate::FoundCrate::Name(name)) => {
+            let ident = syn::Ident::new(&name, proc_macro::Span::call_site().into());
+            syn::parse_quote!(::#ident)
+        }
+    }
+}
 
 #[proc_macro_attribute]
 pub fn animation(attr: TokenStream, item: TokenStream) -> TokenStream {
@@ -43,15 +55,17 @@ pub fn animation(attr: TokenStream, item: TokenStream) -> TokenStream {
         }
     }
 
+    let root = crate_path();
+
     let config = config.unwrap_or_else(|| {
         syn::parse_quote! {
-            ::bevy_ecs_animations::forever()
+            #root::__macro_exports::forever()
         }
     });
 
     let schedule = schedule.unwrap_or_else(|| {
         syn::parse_quote! {
-            ::bevy::app::Update
+            #root::__macro_exports::Update
         }
     });
 
@@ -63,19 +77,41 @@ pub fn animation(attr: TokenStream, item: TokenStream) -> TokenStream {
     };
 
     let fn_name = &input_fn.sig.ident;
+    let (impl_generics, _, where_clause) = input_fn.sig.generics.split_for_impl();
+    let fn_generic_args: Vec<_> = input_fn
+        .sig
+        .generics
+        .params
+        .iter()
+        .filter_map(|param| match param {
+            GenericParam::Type(tp) => Some(&tp.ident),
+            GenericParam::Const(cp) => Some(&cp.ident),
+            GenericParam::Lifetime(_) => None,
+        })
+        .collect();
+    let fn_expr = if fn_generic_args.is_empty() {
+        quote!(#fn_name)
+    } else {
+        quote!(#fn_name::<#(#fn_generic_args),*>)
+    };
 
     let expanded = quote! {
         #input_fn
 
-        impl ::bevy_ecs_animations::Animation for #anim_type {
+        impl #impl_generics #root::__macro_exports::Animation for #anim_type #where_clause {
             fn system() -> (
-                impl ::bevy::ecs::schedule::ScheduleLabel,
-                ::bevy_ecs_animations::TickSystemConfigs,
+                impl #root::__macro_exports::ScheduleLabel,
+                #root::__macro_exports::TickSystemConfigs,
             ) {
-                (#schedule, #fn_name.into_configs())
+                (
+                    #schedule,
+                    #root::__macro_exports::IntoScheduleConfigs::into_configs(#fn_expr),
+                )
             }
 
-            fn configuration(&self) -> impl ::core::convert::Into<::bevy_ecs_animations::AnimationConfiguration> {
+            fn configuration(
+                &self,
+            ) -> impl ::core::convert::Into<#root::__macro_exports::AnimationConfiguration> {
                 #config
             }
         }
@@ -85,69 +121,104 @@ pub fn animation(attr: TokenStream, item: TokenStream) -> TokenStream {
 }
 
 fn extract_animation_type(sig: &Signature) -> syn::Result<&Type> {
+    let mut found: Option<(&Type, String)> = None;
+
     for arg in &sig.inputs {
-        if let FnArg::Typed(PatType { ty, .. }) = arg
-            && let Some(found) = find_tick_in_type(ty)
-        {
-            return Ok(found);
+        if let FnArg::Typed(PatType { ty, .. }) = arg {
+            collect_tick_types(ty, false, &mut found)?;
         }
     }
-    Err(syn::Error::new_spanned(
-        sig,
-        "No parameter containing `Tick<A>` or `PersistentTick<A>` found. Expected something like \
-         Single<(&mut Transform, &Tick<MyAnimation>)> or Query<&PersistentTick<MyAnimation>>",
-    ))
+
+    found.map(|(ty, _)| ty).ok_or_else(|| {
+        syn::Error::new_spanned(
+            sig,
+            "No parameter containing `&Tick<A>` or `&PersistentTick<A>` found. Expected \
+                 something like Single<(&mut Transform, &Tick<MyAnimation>)> or \
+                 Query<&PersistentTick<MyAnimation>>",
+        )
+    })
 }
 
-fn find_tick_in_type(ty: &Type) -> Option<&Type> {
+fn collect_tick_types<'a>(
+    ty: &'a Type,
+    in_ref: bool,
+    found: &mut Option<(&'a Type, String)>,
+) -> syn::Result<()> {
     match ty {
-        // We only care about &Tick<T> (immutable)
+        // Only immutable `&Tick<T>` / `&PersistentTick<T>` references count
         Type::Reference(TypeReference {
             elem,
             mutability: None,
             ..
-        }) => {
-            return find_tick_in_type(elem);
-        }
+        }) => collect_tick_types(elem, true, found),
+
+        Type::Reference(TypeReference {
+            elem,
+            mutability: Some(_),
+            ..
+        }) => collect_tick_types(elem, false, found),
+
+        Type::Paren(paren) => collect_tick_types(&paren.elem, in_ref, found),
+        Type::Group(group) => collect_tick_types(&group.elem, in_ref, found),
 
         Type::Path(TypePath {
             qself: None,
             path,
             attrs: _,
         }) => {
-            let last = path.segments.last()?;
+            let Some(last) = path.segments.last() else {
+                return Ok(());
+            };
 
-            // Found a tick component
-            if (last.ident == "Tick" || last.ident == "PersistentTick")
-                && let PathArguments::AngleBracketed(args) = &last.arguments
-                && let Some(GenericArgument::Type(t)) = args.args.first()
-            {
-                return Some(t);
+            // Ignore exclusion filters like `Without<Tick<Other>>`
+            if last.ident == "Without" {
+                return Ok(());
             }
 
-            // Recurse into other generic parameters (Single<...>, Query<...>, etc.)
+            // Found a tick component behind an immutable reference
+            if in_ref
+                && (last.ident == "Tick" || last.ident == "PersistentTick")
+                && let PathArguments::AngleBracketed(args) = &last.arguments
+                && args.args.len() == 1
+                && let Some(GenericArgument::Type(t)) = args.args.first()
+            {
+                let key = t.to_token_stream().to_string();
+                if let Some((_, existing_key)) = found {
+                    if *existing_key != key {
+                        return Err(syn::Error::new_spanned(
+                            t,
+                            format!(
+                                "Multiple animation tick types found (`{existing_key}` and \
+                                 `{key}`); `#[animation]` supports one animation type per function"
+                            ),
+                        ));
+                    }
+                } else {
+                    *found = Some((t, key));
+                }
+                return Ok(());
+            }
+
+            // Recurse into generic parameters (Single<...>, Query<...>, Option<...>, etc.)
             for seg in &path.segments {
                 if let PathArguments::AngleBracketed(ab) = &seg.arguments {
                     for arg in &ab.args {
-                        if let GenericArgument::Type(inner) = arg
-                            && let Some(found) = find_tick_in_type(inner)
-                        {
-                            return Some(found);
+                        if let GenericArgument::Type(inner) = arg {
+                            collect_tick_types(inner, false, found)?;
                         }
                     }
                 }
             }
+            Ok(())
         }
 
         Type::Tuple(TypeTuple { elems, .. }) => {
             for elem in elems {
-                if let Some(found) = find_tick_in_type(elem) {
-                    return Some(found);
-                }
+                collect_tick_types(elem, in_ref, found)?;
             }
+            Ok(())
         }
 
-        _ => {}
+        _ => Ok(()),
     }
-    None
 }

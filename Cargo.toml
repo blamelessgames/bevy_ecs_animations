@@ -25,6 +25,7 @@ bevy_math = { version = "0.20", default-features = false }
 bevy = { version = "0.20" }
 float_eq = "1.0.1"
 quote = { version = "1.0.47" }
+proc-macro-crate = "3.5"
 syn = { version = "3.0", default-features = false, features = [
     "full",
     "parsing",

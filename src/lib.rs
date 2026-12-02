@@ -90,11 +90,24 @@
 #![deny(unsafe_code)]
 #![deny(missing_docs)]
 
+#[cfg(feature = "macros")]
+extern crate self as bevy_ecs_animations;
+
 #[cfg(feature = "combinators")]
 pub mod combinators;
 mod core;
 
 pub use core::*;
+
+#[cfg(feature = "macros")]
+#[doc(hidden)]
+#[allow(missing_docs)]
+pub mod __macro_exports {
+    pub use bevy_app::Update;
+    pub use bevy_ecs::schedule::{IntoScheduleConfigs, ScheduleLabel};
+
+    pub use crate::{Animation, AnimationConfiguration, TickSystemConfigs, forever};
+}
 
 /// Implements the [`Animation`] trait for the attributed system for the animation type,
 /// which is inferred by searching the system parameters for a query referencing a

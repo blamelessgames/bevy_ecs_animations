@@ -746,3 +746,95 @@ fn test_finish_edge_cases() {
     assert_eq!(counts.repeated, 0);
     assert_eq!(counts.finished, 1);
 }
+
+#[cfg(feature = "macros")]
+mod macro_tests {
+    use core::{marker::PhantomData, time::Duration};
+
+    use bevy_app::App;
+    use bevy_ecs::{component::Component, query::Without, system::Query};
+    use bevy_time::{TimePlugin, TimeUpdateStrategy};
+
+    use crate::{AnimationAppExt, PersistentTick, Tick, animation, duration_time};
+
+    #[derive(Component, Default)]
+    struct MacroCounter(usize);
+
+    #[derive(Component)]
+    struct UnusedOtherAnim;
+
+    #[derive(Component)]
+    struct NoPreludeAnim;
+
+    #[animation(config = duration_time(Duration::from_millis(50)))]
+    fn tick_no_prelude(
+        mut query: Query<(&Tick<NoPreludeAnim>, &mut MacroCounter), Without<Tick<UnusedOtherAnim>>>,
+    ) {
+        for (_, mut counter) in &mut query {
+            counter.0 += 1;
+        }
+    }
+
+    #[derive(Component)]
+    struct GenericAnim<T, const N: usize>(PhantomData<T>);
+
+    #[animation(config = duration_time(Duration::from_millis(50)))]
+    fn tick_generic<T, const N: usize>(
+        mut query: Query<(&Tick<GenericAnim<T, N>>, &mut MacroCounter)>,
+    ) where
+        T: Send + Sync + 'static,
+    {
+        for (_, mut counter) in &mut query {
+            counter.0 += N;
+        }
+    }
+
+    #[derive(Component)]
+    #[require(PersistentTick<DefaultMacroAnim>)]
+    struct DefaultMacroAnim;
+
+    #[animation]
+    fn tick_default_macro(
+        mut query: Query<(&PersistentTick<DefaultMacroAnim>, &mut MacroCounter)>,
+    ) {
+        for (tick, mut counter) in &mut query {
+            if tick.is_some() {
+                counter.0 += 1;
+            }
+        }
+    }
+
+    #[test]
+    fn test_animation_macro_no_prelude_generics_and_without_filter() {
+        let mut app = App::new();
+        app.add_plugins(TimePlugin)
+            .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+                25,
+            )))
+            .add_animation::<NoPreludeAnim>()
+            .add_animation::<GenericAnim<u32, 3>>()
+            .add_animation::<DefaultMacroAnim>();
+
+        let e1 = app
+            .world_mut()
+            .spawn((NoPreludeAnim, MacroCounter::default()))
+            .id();
+        let e2 = app
+            .world_mut()
+            .spawn((GenericAnim::<u32, 3>(PhantomData), MacroCounter::default()))
+            .id();
+        let e3 = app
+            .world_mut()
+            .spawn((DefaultMacroAnim, MacroCounter::default()))
+            .id();
+
+        // Frame 1: delta=0, Frames 2 & 3: 25ms + 25ms = 50ms
+        for _ in 0..3 {
+            app.update();
+        }
+
+        assert_eq!(app.world().get::<MacroCounter>(e1).unwrap().0, 2);
+        assert_eq!(app.world().get::<MacroCounter>(e2).unwrap().0, 6);
+        assert_eq!(app.world().get::<MacroCounter>(e3).unwrap().0, 2);
+    }
+}
