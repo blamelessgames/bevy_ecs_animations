@@ -94,12 +94,12 @@ use crate::core::AnimationTickState;
 /// That's it so far!
 #[derive(Debug, Copy, Clone)]
 pub struct AnimationConfiguration {
-    /// second to count off before ticking the timeline. happens before any repetitions
-    delay: TimeValue,
-    /// seconds to tick off the timeline before starting the animation
-    start_after: TimeValue,
     /// total duration of the animation in seconds, starts ticking after delay
     duration: TimeValue,
+    /// animation start behavior
+    start: Start,
+    /// seconds to tick off the timeline before starting the animation
+    start_after: TimeValue,
     /// set forward or reverse
     mode: PlaybackMode,
     /// total number of times to run the animation. delay
@@ -166,8 +166,8 @@ impl AnimationConfiguration {
         );
         Self {
             duration: TimeValue::F32(duration),
+            start: Start::Immediately,
             start_after: TimeValue::Duration(Duration::ZERO),
-            delay: TimeValue::Duration(Duration::ZERO),
             mode: PlaybackMode::Forward,
             repetitions: 1,
             paused: false,
@@ -186,8 +186,8 @@ impl AnimationConfiguration {
         );
         Self {
             duration: TimeValue::F64(duration),
+            start: Start::Immediately,
             start_after: TimeValue::Duration(Duration::ZERO),
-            delay: TimeValue::Duration(Duration::ZERO),
             mode: PlaybackMode::Forward,
             repetitions: 1,
             paused: false,
@@ -200,8 +200,8 @@ impl AnimationConfiguration {
     pub const fn duration_time(duration: Duration) -> Self {
         Self {
             duration: TimeValue::Duration(duration),
+            start: Start::Immediately,
             start_after: TimeValue::Duration(Duration::ZERO),
-            delay: TimeValue::Duration(Duration::ZERO),
             mode: PlaybackMode::Forward,
             repetitions: 1,
             paused: false,
@@ -210,24 +210,90 @@ impl AnimationConfiguration {
         }
     }
 
-    /// Set a start point on the animation's timeline when this animation begins ticking, in seconds. Renamed to
-    /// [`start_after`](Self::start_after) because this will become an absolute time to start the animation in
-    /// a future release.
-    ///
-    /// Defaults to 0.0
+    /// Configure the animation to start immediately. This is the default. This is mutually exclusive
+    /// with delayed started and configured timestamp starts.
+    pub const fn start_immediately(mut self) -> Self {
+        self.start = Start::Immediately;
+        self
+    }
+
+    /// Set a timestamp for animation start, using the animation's context clock. If this is in the past,
+    /// the animation will start immediately. This is mutually exclusive with delayed starts and explicit
+    /// immediate starts.
     ///
     /// Must be finite and cannot be negative.
     #[inline]
-    #[deprecated(
-        since = "0.20.2",
-        note = "renamed to `start_after`, will become an absolute time to start the animation in a future release"
-    )]
-    pub const fn start_at(self, start: f32) -> Self {
-        self.start_after(start)
+    pub const fn start_at(mut self, start: f32) -> Self {
+        assert!(
+            start.is_finite() && start >= 0.0,
+            "Delay must be finite and cannot be negative"
+        );
+        self.start = Start::At(TimeValue::F32(start));
+        self
     }
 
-    /// Set a start point on the animation's timeline when this animation begins ticking, in seconds. In other words,
-    /// the same effect as [`delay_by`](Self::delay_by) but after the time starts rather than before.
+    /// Set a timestamp for animation start, using the animation's context clock. If this is in the past,
+    /// the animation will start immediately. This is mutually exclusive with delayed starts and explicit
+    /// immediate starts.
+    ///
+    /// Must be finite and cannot be negative.
+    #[inline]
+    pub const fn start_at_f64(mut self, start: f64) -> Self {
+        assert!(
+            start.is_finite() && start >= 0.0,
+            "Delay must be finite and cannot be negative"
+        );
+        self.start = Start::At(TimeValue::F64(start));
+        self
+    }
+
+    /// Set a timestamp for animation start, using the animation's context clock. If this is in the past,
+    /// the animation will start immediately. This is mutually exclusive with delayed starts and explicit
+    /// immediate starts.
+    #[inline]
+    pub const fn start_at_time(mut self, start: Duration) -> Self {
+        self.start = Start::At(TimeValue::Duration(start));
+        self
+    }
+
+    /// Seconds to "tick off" the timeline before it officially starts. This is mutually exclusive with
+    /// explicit immediate starts and timestamped starts.
+    ///
+    /// Must be finite and cannot be negative.
+    #[inline]
+    pub const fn delay_by(mut self, delay: f32) -> Self {
+        assert!(
+            delay.is_finite() && delay >= 0.0,
+            "Delay must be finite and cannot be negative"
+        );
+        self.start = Start::WithDelay(TimeValue::F32(delay));
+        self
+    }
+
+    /// Seconds to "tick off" the timeline before it officially starts. This is mutually exclusive with
+    /// explicit immediate starts and timestamped starts.
+    ///
+    /// Must be finite and cannot be negative.
+    #[inline]
+    pub const fn delay_by_f64(mut self, delay: f64) -> Self {
+        assert!(
+            delay.is_finite() && delay >= 0.0,
+            "Delay must be finite and cannot be negative"
+        );
+        self.start = Start::WithDelay(TimeValue::F64(delay));
+        self
+    }
+
+    /// Seconds to "tick off" the timeline before it officially starts. This is mutually exclusive with
+    /// explicit immediate starts and timestamped starts.
+    #[inline]
+    pub const fn delay_by_time(mut self, delay: Duration) -> Self {
+        self.start = Start::WithDelay(TimeValue::Duration(delay));
+        self
+    }
+
+    /// Set a start point on the animation's timeline when this animation begins ticking, in seconds. In effect,
+    /// this sets the initial time value of [`Tick`](super::Tick)s, without impacting overall duration.
     ///
     /// Defaults to 0.0
     ///
@@ -242,8 +308,8 @@ impl AnimationConfiguration {
         self
     }
 
-    /// Set a start point on the animation's timeline when this animation begins ticking, in seconds. In other words,
-    /// the same effect as [`delay_by_f64`](Self::delay_by_f64) but after the time starts rather than before.
+    /// Set a start point on the animation's timeline when this animation begins ticking, in seconds.  In effect,
+    /// this sets the initial time value of [`Tick`](super::Tick)s, without impacting overall duration.
     ///
     /// Defaults to 0.0
     ///
@@ -258,46 +324,13 @@ impl AnimationConfiguration {
         self
     }
 
-    /// Set a start point on the animation's timeline when this animation begins ticking, in seconds. In other words,
-    /// the same effect as [`delay_by_time`](Self::delay_by_time) but after the time starts rather than before.
+    /// Set a start point on the animation's timeline when this animation begins ticking, in seconds.  In effect,
+    /// this sets the initial time value of [`Tick`](super::Tick)s, without impacting overall duration.
     ///
     /// Defaults to 0.0
     #[inline]
     pub const fn start_after_time(mut self, start_after: Duration) -> Self {
         self.start_after = TimeValue::Duration(start_after);
-        self
-    }
-
-    /// Seconds to "tick off" the timeline before it officially starts.
-    ///
-    /// Must be finite and cannot be negative.
-    #[inline]
-    pub const fn delay_by(mut self, delay: f32) -> Self {
-        assert!(
-            delay.is_finite() && delay >= 0.0,
-            "Delay must be finite and cannot be negative"
-        );
-        self.delay = TimeValue::F32(delay);
-        self
-    }
-
-    /// Seconds to "tick off" the timeline before it officially starts.
-    ///
-    /// Must be finite and cannot be negative.
-    #[inline]
-    pub const fn delay_by_f64(mut self, delay: f64) -> Self {
-        assert!(
-            delay.is_finite() && delay >= 0.0,
-            "Delay must be finite and cannot be negative"
-        );
-        self.delay = TimeValue::F64(delay);
-        self
-    }
-
-    /// Seconds to "tick off" the timeline before it officially starts.
-    #[inline]
-    pub const fn delay_by_time(mut self, delay: Duration) -> Self {
-        self.delay = TimeValue::Duration(delay);
         self
     }
 
@@ -370,7 +403,7 @@ impl AnimationConfiguration {
 
     pub(super) fn resolve(&self) -> ResolvedConfiguration {
         ResolvedConfiguration {
-            delay: self.delay.resolve(),
+            start: self.start.resolve(),
             start_after: self.start_after.resolve(),
             duration: self.duration.resolve(),
             mode: self.mode,
@@ -400,6 +433,46 @@ impl TimeValue {
 }
 
 #[derive(Debug, Copy, Clone)]
+enum Start {
+    Immediately,
+    At(TimeValue),
+    WithDelay(TimeValue),
+}
+
+impl Start {
+    fn resolve(&self) -> ResolvedStart {
+        match *self {
+            Start::Immediately => ResolvedStart::Immediately,
+            Start::At(time) => ResolvedStart::At(time.resolve()),
+            Start::WithDelay(time) => ResolvedStart::WithDelay(time.resolve()),
+        }
+    }
+}
+
+#[derive(Debug, Copy, Clone)]
+pub(super) enum ResolvedStart {
+    Immediately,
+    At(Duration),
+    WithDelay(Duration),
+}
+
+impl ResolvedStart {
+    pub(super) fn delay(&self) -> Duration {
+        match self {
+            ResolvedStart::WithDelay(delay) => *delay,
+            _ => Duration::ZERO,
+        }
+    }
+
+    pub(super) fn start_at(&self) -> Duration {
+        match self {
+            ResolvedStart::At(at) => *at,
+            _ => Duration::ZERO,
+        }
+    }
+}
+
+#[derive(Debug, Copy, Clone)]
 pub(super) enum PlaybackMode {
     Forward,
     Reverse,
@@ -419,8 +492,8 @@ pub(super) enum RemovalOptions {
 
 #[derive(Debug, Copy, Clone)]
 pub(super) struct ResolvedConfiguration {
-    /// time to count off before ticking the timeline. happens before any repetitions
-    pub(super) delay: Duration,
+    /// start up behavior
+    pub(super) start: ResolvedStart,
     /// time to tick off the timeline before starting the animation
     pub(super) start_after: Duration,
     /// total duration of the animation, starts ticking after delay

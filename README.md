@@ -2,7 +2,7 @@
 [![License](https://img.shields.io/badge/license-MIT%2FApache-blue.svg)](https://github.com/blamelessgames/bevy_ecs_animations#license)
 [![Crates.io](https://img.shields.io/crates/v/bevy_ecs_animations.svg)](https://crates.io/crates/bevy_ecs_animations)
 [![Downloads](https://img.shields.io/crates/d/bevy_ecs_animations.svg)](https://crates.io/crates/bevy_ecs_animations)
-[![Docs](https://docs.rs/bevy_ecs_animations/badge.svg)](https://docs.rs/bevy/latest/bevy_ecs_animations/)
+[![Docs](https://docs.rs/bevy_ecs_animations/badge.svg)](https://docs.rs/bevy_ecs_animations/latest/bevy_ecs_animations/)
 
 An ECS approach to procedural animation in the Bevy engine
 
