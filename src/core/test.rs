@@ -468,3 +468,65 @@ fn test_delay_by_and_start_exclusivity() {
     assert_eq!(tick.time, Duration::from_millis(100));
     assert_eq!(tick.delta, Duration::from_millis(100));
 }
+
+#[derive(Component)]
+struct MultiFinishAnim {
+    start_at: f32,
+    duration: f32,
+}
+
+impl Animation for MultiFinishAnim {
+    fn system() -> (impl bevy_ecs::schedule::ScheduleLabel, TickSystemConfigs) {
+        (Update, (|| {}).into_configs())
+    }
+
+    fn configuration(&self) -> impl Into<AnimationConfiguration> {
+        duration_time(Duration::from_secs_f32(self.duration))
+            .start_at(self.start_at)
+            .despawn_entity()
+    }
+}
+
+#[test]
+fn test_post_tick_skips_inactive_without_aborting() {
+    #[derive(Resource, Default)]
+    struct FinishedCount(usize);
+
+    let mut app = App::new();
+    app.add_plugins(TimePlugin)
+        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+            100,
+        )))
+        .init_resource::<FinishedCount>()
+        .add_animation::<MultiFinishAnim>()
+        .add_observer(
+            |_: On<AnimationFinished<MultiFinishAnim>>, mut count: ResMut<FinishedCount>| {
+                count.0 += 1;
+            },
+        );
+
+    // Spawn a waiting entity before a finishing entity so post_tick encounters None first
+    let waiting = app
+        .world_mut()
+        .spawn(MultiFinishAnim {
+            start_at: 5.0,
+            duration: 0.2,
+        })
+        .id();
+    let finishing = app
+        .world_mut()
+        .spawn(MultiFinishAnim {
+            start_at: 0.0,
+            duration: 0.2,
+        })
+        .id();
+
+    // Update 1 has delta=0 (TimePlugin init); 3 more 100ms frames cross 0.2f32
+    for _ in 0..4 {
+        app.update();
+    }
+
+    assert_eq!(app.world().resource::<FinishedCount>().0, 1);
+    assert!(app.world().get_entity(finishing).is_err());
+    assert!(app.world().get_entity(waiting).is_ok());
+}

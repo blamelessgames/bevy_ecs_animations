@@ -419,7 +419,7 @@ impl<A: Animation, C: Default + Send + Sync + 'static> AnimationPlugin<A, C> {
                 .copied()
                 .or(maybe_persistent_tick.and_then(|maybe| maybe.0))
             else {
-                return;
+                continue;
             };
 
             if tick.finished {
