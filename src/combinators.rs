@@ -10,6 +10,7 @@ use bevy_math::{FloatExt, StableInterpolate};
 /// just a helper for type-erased curve storage in bevy
 pub type BoxedCurve<T> = Box<dyn Curve<T> + Send + Sync + 'static>;
 
+#[derive(Debug, Clone, Copy)]
 pub struct Constant<T> {
     low: f32,
     high: f32,
@@ -34,7 +35,7 @@ impl<T: Clone> Curve<T> for Constant<T> {
 // follows one curve with the next. not sure if we want to
 // adjust the second's domain to the end of the first, i.e. require it
 // to start at zero, or if they are responsible for time and we just hold
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 pub struct Seq<T, C1, C2> {
     first_curve: C1,
     second_curve: C2,
@@ -74,6 +75,7 @@ impl<T, C1: Curve<T>, C2: Curve<T>> Curve<T> for Seq<T, C1, C2> {
     }
 }
 
+#[derive(Debug)]
 pub struct Zip<T1, T2, C1, C2> {
     first: C1,
     second: C2,
@@ -114,6 +116,7 @@ impl<T1, T2, C1: Curve<T1>, C2: Curve<T2>> Curve<(T1, T2)> for Zip<T1, T2, C1, C
     }
 }
 
+#[derive(Debug)]
 pub struct Pipe<T, C1, C2> {
     source: C1,
     sink: C2,
@@ -147,6 +150,7 @@ where
     }
 }
 
+#[derive(Debug)]
 pub struct Interpolate<T, C1, C2, C3> {
     first: C1,
     second: C2,
@@ -192,6 +196,7 @@ where
     }
 }
 
+#[derive(Debug)]
 pub struct Map<T, O, C, F> {
     curve: C,
     mapper: F,
@@ -226,6 +231,7 @@ where
 }
 
 /// delays the underlying curve by `delay` seconds
+#[derive(Debug)]
 pub struct Delay<T, C> {
     delay: f32,
     curve: C,
@@ -255,6 +261,7 @@ impl<T, C: Curve<T>> Curve<T> for Delay<T, C> {
     }
 }
 
+#[derive(Debug)]
 pub struct ScaledOutput<T, C, O> {
     low: T,
     high: T,
@@ -295,6 +302,7 @@ where
 /// scales the underlying curve so its domain is exposed
 /// as low->high instead. like if you just want to add
 /// an easing function for a stretch in a sequence
+#[derive(Debug)]
 pub struct ScaledDomain<T, C> {
     low: f32,
     high: f32,
@@ -330,6 +338,7 @@ impl<T, C: Curve<T>> Curve<T> for ScaledDomain<T, C> {
     }
 }
 
+#[derive(Debug)]
 pub struct FnCurve<Func, O> {
     start: f32,
     end: f32,
@@ -363,6 +372,7 @@ where
     }
 }
 
+#[derive(Debug)]
 pub struct Signal<const N: usize, T> {
     low: f32,
     high: f32,
@@ -487,4 +497,14 @@ fn test_combinators() {
             "sample {i} is not finite!"
         );
     }
+
+    let dbg = format!(
+        "{:?} {:?}",
+        seq(
+            constant(0.0, 1.0, 1.0f32),
+            delay(1.0, scaled_domain(0.0, 1.0, EaseFunction::Linear))
+        ),
+        signal(0.0, 1.0, [(0.5, 1u8)], 0.01)
+    );
+    assert!(dbg.contains("Seq") && dbg.contains("Signal"));
 }

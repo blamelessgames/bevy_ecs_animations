@@ -747,6 +747,30 @@ fn test_finish_edge_cases() {
     assert_eq!(counts.finished, 1);
 }
 
+#[test]
+fn test_debug_impls_without_animation_debug_bound() {
+    #[derive(Component)]
+    struct NonDebugAnim;
+
+    impl Animation for NonDebugAnim {
+        fn system() -> (impl bevy_ecs::schedule::ScheduleLabel, TickSystemConfigs) {
+            (Update, (|| {}).into_configs())
+        }
+
+        fn configuration(&self) -> impl Into<AnimationConfiguration> {
+            duration(1.0)
+        }
+    }
+
+    let persistent = PersistentTick::<NonDebugAnim>::default();
+    let finished = super::animation_finished::<NonDebugAnim>(Entity::PLACEHOLDER);
+    let repeated = super::animation_repeated::<NonDebugAnim>(Entity::PLACEHOLDER);
+
+    assert!(format!("{persistent:?}").contains("PersistentTick"));
+    assert!(format!("{finished:?}").contains("AnimationFinished"));
+    assert!(format!("{repeated:?}").contains("AnimationRepeated"));
+}
+
 #[cfg(feature = "macros")]
 mod macro_tests {
     use core::{marker::PhantomData, time::Duration};

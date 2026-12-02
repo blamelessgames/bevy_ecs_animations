@@ -251,6 +251,12 @@ impl<A> Deref for PersistentTick<A> {
     }
 }
 
+impl<A> Debug for PersistentTick<A> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_tuple("PersistentTick").field(&self.0).finish()
+    }
+}
+
 /// A nice alias
 pub type TickSystemConfigs = ScheduleConfigs<ScheduleSystem>;
 
@@ -508,6 +514,12 @@ fn on_remove<A: Animation>(state: On<Remove<A>>, mut commands: Commands) {
 #[derive(EntityEvent)]
 pub struct AnimationFinished<A: Animation>(#[event_target] Entity, PhantomData<fn() -> A>);
 
+impl<A: Animation> Debug for AnimationFinished<A> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_tuple("AnimationFinished").field(&self.0).finish()
+    }
+}
+
 fn animation_finished<A: Animation>(entity: Entity) -> AnimationFinished<A> {
     AnimationFinished(entity, PhantomData)
 }
@@ -515,6 +527,12 @@ fn animation_finished<A: Animation>(entity: Entity) -> AnimationFinished<A> {
 /// Observe an entity to get notified when an animation repeats
 #[derive(EntityEvent)]
 pub struct AnimationRepeated<A: Animation>(#[event_target] Entity, PhantomData<fn() -> A>);
+
+impl<A: Animation> Debug for AnimationRepeated<A> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_tuple("AnimationRepeated").field(&self.0).finish()
+    }
+}
 
 fn animation_repeated<A: Animation>(entity: Entity) -> AnimationRepeated<A> {
     AnimationRepeated(entity, PhantomData)

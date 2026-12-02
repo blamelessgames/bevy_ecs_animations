@@ -99,6 +99,7 @@ use crate::core::AnimationTickState;
 /// ```
 ///
 /// That's it so far!
+#[must_use]
 #[derive(Debug, Copy, Clone)]
 pub struct AnimationConfiguration {
     /// total duration of the animation in seconds, starts ticking after delay

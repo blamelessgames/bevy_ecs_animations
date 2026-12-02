@@ -1,9 +1,10 @@
 # Changes
 
 ### 0.20.4
-- bugfixes:
-    - timeline edge cases, finish() state handling, and AnimationRepeated events
+- lots of quality stuff
+    - fix timeline edge cases, finish() state handling, and AnimationRepeated events
     - fix #[animation] macro path resolution, generics, and tick type extraction
+    - add #[must_use] on AnimationConfiguration, Debug impls, and feature matrix checks
 
 ### 0.20.3
 - configure animations to start at a particular elapsed time on the context clock using `start_at`
