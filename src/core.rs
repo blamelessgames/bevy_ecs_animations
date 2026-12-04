@@ -120,10 +120,13 @@ pub trait Animation: Component + 'static {
     /// }
     /// ```
     ///
-    /// However run conditions do come with a caveat - they will only apply to your
-    /// system. The internal systems will still run. That means they have limited utility.
-    /// If you want to control an animation, you can use the [`AnimationController`] or
-    /// [commands](AnimationCommandsExt).
+    /// However, run conditions attached directly to your tick system come with a caveat — they
+    /// only apply to your system, while the internal timeline systems will still run. To gate
+    /// the entire animation pipeline (tick preparation, your system, and cleanup) together, apply
+    /// `.run_if(...)` to [`AnimationSystems`] via [`App::configure_sets`] instead. You can also
+    /// control individual animations via [`AnimationController`] or
+    /// [commands](AnimationCommandsExt), or pause a dedicated [`Time`] context via
+    /// [`add_animation_in_time_context`](AnimationAppExt::add_animation_in_time_context).
     ///
     /// Note that [`TickSystemConfigs`] is just a nice type alias to make things
     /// readable, there's nothing special about a tick system as far as this crate is concerned
@@ -323,8 +326,40 @@ impl AnimationAppExt for App {
     }
 }
 
-/// The [`SystemSet`] containing all the systems associated to an [`Animation`] type,
-/// exposed for relative ordering
+/// The [`SystemSet`] containing all the systems associated with an [`Animation`] type
+/// (internal tick preparation, your tick system, and post-tick cleanup), exposed for
+/// relative ordering and schedule-level run conditions.
+///
+/// Configuring a run condition on this set via [`App::configure_sets`] gates the entire
+/// animation timeline rather than only your tick system:
+/// ```
+/// use bevy::prelude::*;
+/// use bevy_ecs_animations::*;
+///
+/// #[derive(Component)]
+/// struct MyAnimation;
+///
+/// #[animation(config = 1.0)]
+/// fn tick_my_animation(_: Query<&Tick<MyAnimation>>) {}
+///
+/// fn should_animate() -> bool {
+///     true
+/// }
+///
+/// fn plugin(app: &mut App) {
+///     app.add_animation::<MyAnimation>().configure_sets(
+///         Update,
+///         AnimationSystems::<MyAnimation>::default().run_if(should_animate),
+///     );
+/// }
+/// ```
+///
+/// Note that gating this set freezes active timelines in place without removing any
+/// currently active [`Tick`] components, and the underlying [`Time`] resource continues
+/// advancing (which still affects timestamped [`start_at`](AnimationConfiguration::start_at)
+/// starts). If you need clock time itself to pause, use
+/// [`add_animation_in_time_context`](AnimationAppExt::add_animation_in_time_context)
+/// with a paused [`Time`] context instead.
 pub struct AnimationSystems<A: Animation>(PhantomData<fn() -> A>);
 
 impl<A: Animation> SystemSet for AnimationSystems<A> {
