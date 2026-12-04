@@ -4,10 +4,14 @@ use std::ops::Deref;
 use bevy::prelude::*;
 use bevy_ecs_animations::*;
 
-// 1. Define a component for your animation. It's a regular Component,
-//    so you can do regular Component things like give it state that you
-//    use in systems
-#[derive(Component)]
+// 1. Define a component for your animation and derive `Animation`.
+//    It's a regular Component, so you can give it state that you
+//    use in systems and configuration.
+#[derive(Component, Animation)]
+#[animation(config = match *self {
+    FadeText::In(_, d) => duration(d).play_forward(),
+    FadeText::Out(_, d) => duration(d).play_in_reverse()
+})]
 #[allow(unused)]
 enum FadeText {
     In(EaseFunction, f32),
@@ -26,12 +30,6 @@ impl Deref for FadeText {
 
 // 2. Define a system that will tick the animation. Your system should
 //    query &Tick<...> to receive timing data. Any kind of query works.
-//    Use the `animation` macro to tie the type to the system
-//    by implementing the `Animation` trait
-#[animation(config = match *self {
-    FadeText::In(_, d) => duration(d).play_forward(),
-    FadeText::Out(_, d) => duration(d).play_in_reverse()
-})]
 fn tick_fade_text(fade: Single<(&mut TextColor, &Tick<FadeText>, &FadeText)>) {
     // The `Tick` component is a per-animation-type component that is present
     // on the entity while the animation is active, and it exposes the
@@ -49,7 +47,8 @@ fn main() -> AppExit {
         .add_plugins(DefaultPlugins)
         // this step is important! If you forget it, the animation won't do anything and there
         // will be no messages explaining why.
-        .add_animation::<FadeText>()
+        .register_animation::<FadeText>()
+        .with_systems(Update, tick_fade_text)
         .add_systems(Startup, startup)
         .run()
 }

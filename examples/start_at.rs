@@ -9,7 +9,8 @@ const DURATION: f32 = 2.0;
 fn main() -> AppExit {
     App::new()
         .add_plugins(DefaultPlugins)
-        .add_animation::<CueBar>()
+        .register_animation::<CueBar>()
+        .with_systems(Update, tick_cue_bar)
         .add_systems(Startup, startup)
         .add_systems(Update, (spawn_timed_bars, update_clock_hud))
         .add_observer(on_bar_finished)
@@ -22,14 +23,14 @@ struct ClockHud;
 #[derive(Component)]
 struct RowsRoot;
 
-#[derive(Component)]
+#[derive(Component, Animation)]
+#[animation(config = duration(DURATION).start_at(TARGET_START).remove_nothing())]
 struct CueBar {
     title: &'static str,
     fill: Entity,
     status: Entity,
 }
 
-#[animation(config = duration(DURATION).start_at(TARGET_START).remove_nothing())]
 fn tick_cue_bar(
     bars: Query<(&CueBar, &Tick<CueBar>)>,
     mut nodes: Query<&mut Node>,

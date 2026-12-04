@@ -7,19 +7,21 @@ use bevy_ecs_animations::*;
 fn main() -> AppExit {
     App::new()
         .add_plugins(DefaultPlugins)
-        .add_animation::<Wobble>()
-        .add_animation::<Spin>()
-        .add_animation::<Fade>()
+        .register_animation::<Wobble>()
+        .with_systems(Update, tick_wobble)
+        .register_animation::<Spin>()
+        .with_systems(Update, tick_spin)
+        .register_animation::<Fade>()
+        .with_systems(Update, tick_fade)
         .add_systems(Startup, startup)
         .add_systems(Update, input)
         .run()
 }
 
-#[derive(Component)]
+#[derive(Component, Animation)]
 #[require(PersistentTick<Spin>)]
 struct Spin;
 
-#[animation]
 fn tick_spin(spinners: Query<(&mut Transform, &PersistentTick<Spin>)>) {
     for (mut transform, tick) in spinners {
         let Some(tick) = **tick else {
@@ -30,11 +32,10 @@ fn tick_spin(spinners: Query<(&mut Transform, &PersistentTick<Spin>)>) {
     }
 }
 
-#[derive(Component)]
+#[derive(Component, Animation)]
 #[require(PersistentTick<Wobble>)]
 struct Wobble;
 
-#[animation]
 fn tick_wobble(wobbler: Single<(&mut Transform, &PersistentTick<Wobble>)>) {
     let (mut transform, tick) = wobbler.into_inner();
     let Some(tick) = **tick else {
@@ -58,12 +59,7 @@ fn tick_wobble(wobbler: Single<(&mut Transform, &PersistentTick<Wobble>)>) {
     transform.rotate_axis(axis, tick.dt * 2.0);
 }
 
-#[derive(Component, PartialEq, Eq)]
-enum Fade {
-    Out,
-    In,
-}
-
+#[derive(Component, Animation, PartialEq, Eq)]
 #[animation(config = {
     match self {
         Fade::Out => duration(1.4)
@@ -73,6 +69,11 @@ enum Fade {
         Fade::In => duration(1.2).start_after(0.5),
     }
 })]
+enum Fade {
+    Out,
+    In,
+}
+
 fn tick_fade(
     mut materials: ResMut<Assets<StandardMaterial>>,
     faded: Single<(&MeshMaterial3d<StandardMaterial>, &Tick<Fade>)>,

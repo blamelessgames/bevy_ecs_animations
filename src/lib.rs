@@ -3,9 +3,10 @@
 //!
 //! ## What is it?
 //! This crate gives you a lightweight, opinionated **timeline manager** with minimal ceremony.
-//! You define a normal [`Component`](bevy_ecs::component::Component) that implements the [`Animation`] trait,
-//! add it to the app with [`add_animation`](AnimationAppExt::add_animation), and insert instances
-//! on entities you want to animate.
+//! You define a normal [`Component`](bevy_ecs::component::Component) that implements the
+//! [`Animation`](trait@Animation) trait (usually via [`#[derive(Animation)]`](derive@Animation)),
+//! register it with [`register_animation`](AnimationAppExt::register_animation), and insert
+//! instances on entities you want to animate.
 //!
 //! While the animation is active, a [`Tick`] component is automatically added to the entity.
 //! Your system reads this `Tick` to know where you are in the timeline (via [`t`](Tick::t),
@@ -16,16 +17,14 @@
 //! ## How to use it
 //! (see examples/basic.rs for more info)
 //! ```
-//! use bevy::{
-//!     prelude::*,
-//!     ecs::schedule::ScheduleLabel,
-//! };
+//! use bevy::prelude::*;
 //! use bevy_ecs_animations::*;
 //!
 //! fn run_app() -> AppExit {
 //!     App::new()
 //!         .add_plugins(MinimalPlugins)
-//!         .add_animation::<Fade>() // <-- this ties it all together
+//!         .register_animation::<Fade>() // <-- this ties it all together
+//!         .with_systems(Update, tick_fade) // <-- this completes the registration
 //!         .add_systems(Startup, |mut commands: Commands| {
 //!             commands.spawn((Fade::In, Alpha::default()));
 //!         })
@@ -35,19 +34,19 @@
 //! #[derive(Component, Default)]
 //! struct Alpha(f32);
 //!
-//! #[derive(Component)]
-//! enum Fade {
-//!     In,
-//!     Out,
-//! }
-//!
 //! // this implements the `Animation` trait for you
+//! #[derive(Component, Animation)]
 //! #[animation(config = {
 //!     match *self {
 //!         Fade::In => duration(2.5),
 //!         Fade::Out => duration(2.5).play_in_reverse(),
 //!     }
 //! })]
+//! enum Fade {
+//!     In,
+//!     Out,
+//! }
+//!
 //! fn tick_fade(mut fades: Query<(&Tick<Fade>, &mut Alpha)>) {
 //!     for (tick, mut alpha) in fades.iter_mut() {
 //!        alpha.0 = tick.normalized_t;
@@ -81,10 +80,10 @@
 //! simply does not show up in the relevant query, and users are left wondering why until they notice,
 //!
 //! This plugin takes a more concrete approach. Users define a component that holds relevant animation
-//! state (whatever that happens to be, I'm not the boss of users), implement the [`Animation`] trait
+//! state (whatever that happens to be, I'm not the boss of users), implement the [`Animation`](trait@Animation) trait
 //! on it, then register the component during app initialization and insert an instance on entities that
 //! should be animated, optionally managing the animation via [`AnimationCommandsExt`] or an [`AnimationController`]. The
-//! [`Animation`] trait enables the plugin to tick the given system according to configuration, and
+//! [`Animation`](trait@Animation) trait enables the plugin to tick the given system according to configuration, and
 //! in general, you're just writing a normal Bevy ECS code with no restrictions.
 
 #![deny(unsafe_code)]
@@ -109,7 +108,28 @@ pub mod __macro_exports {
     pub use crate::{Animation, AnimationConfiguration, TickSystemConfigs, forever};
 }
 
-/// Implements the [`Animation`] trait for the attributed system for the animation type,
+/// Implements the [`Animation`](trait@Animation) trait for a component struct or enum.
+///
+/// # Attributes
+///
+/// - `#[animation(config = <expression>)]`: An expression producing an [`AnimationConfiguration`],
+///   used as the body of [`configuration`](Animation::configuration()). `self` is available.
+///   Defaults to [`forever()`].
+///
+/// # Example
+///
+/// ```rust,ignore
+/// #[derive(Component, Animation)]
+/// #[animation(config = duration(self.duration))]
+/// struct Fade {
+///     duration: f32,
+/// }
+/// ```
+#[cfg(feature = "macros")]
+#[doc(inline)]
+pub use bevy_ecs_animations_macros::Animation;
+
+/// Implements the [`Animation`](trait@Animation) trait for the attributed system for the animation type,
 /// which is inferred by searching the system parameters for a query referencing a
 /// [`Tick`] or [`PersistentTick`] component. If your system configuration is more complicated
 /// than a single system with such a query, you'll need to implement the trait directly

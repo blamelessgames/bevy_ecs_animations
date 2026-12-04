@@ -10,9 +10,7 @@ const DURATION_SECONDS: f32 = 0.5;
 /// The longest that an element will delay before its animation is triggered.
 const MAX_DELAY_SECONDS: f32 = 1.5;
 
-#[derive(Component, Default, Clone, Copy)]
-pub struct CascadeIn;
-
+#[derive(Component, Animation, Default, Clone, Copy)]
 #[animation(config = {
     // Because the animation is delayed the further down the screen the
     // UI element is, and all the animations have to be the same length,
@@ -23,6 +21,8 @@ pub struct CascadeIn;
         // Remove this for actual use.
         .repeat(5000)
 })]
+pub struct CascadeIn;
+
 fn cascade_in(
     window: Single<&Window>,
     mut anim: Query<(
@@ -59,7 +59,8 @@ fn cascade_in(
 fn main() -> AppExit {
     App::new()
         .add_plugins(DefaultPlugins)
-        .add_animation::<CascadeIn>()
+        .register_animation::<CascadeIn>()
+        .with_systems(Update, cascade_in)
         .add_systems(Startup, (camera.spawn(), menu.spawn()))
         .run()
 }

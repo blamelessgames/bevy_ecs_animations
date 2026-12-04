@@ -771,15 +771,195 @@ fn test_debug_impls_without_animation_debug_bound() {
     assert!(format!("{repeated:?}").contains("AnimationRepeated"));
 }
 
+#[derive(Component)]
+struct DefaultSystemAnim;
+
+impl Animation for DefaultSystemAnim {
+    fn configuration(&self) -> impl Into<AnimationConfiguration> {
+        duration_time(Duration::from_millis(50))
+    }
+}
+
+#[derive(Component)]
+#[require(MacroCounterLike)]
+struct DecoupledAnim;
+
+#[derive(Component, Default)]
+struct MacroCounterLike {
+    ticks: usize,
+    post_ticks: usize,
+}
+
+impl Animation for DecoupledAnim {
+    fn configuration(&self) -> impl Into<AnimationConfiguration> {
+        duration_time(Duration::from_millis(50))
+    }
+}
+
+fn tick_decoupled_primary(mut q: Query<(&Tick<DecoupledAnim>, &mut MacroCounterLike)>) {
+    for (_, mut counter) in &mut q {
+        counter.ticks += 1;
+    }
+}
+
+fn tick_decoupled_secondary(mut q: Query<(&Tick<DecoupledAnim>, &mut MacroCounterLike)>) {
+    for (_, mut counter) in &mut q {
+        counter.post_ticks += 1;
+    }
+}
+
+#[test]
+fn test_register_animation_and_default_system_impl() {
+    #[derive(Resource, Default)]
+    struct DefaultFinished(bool);
+
+    let mut app = App::new();
+    app.add_plugins(TimePlugin)
+        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+            25,
+        )))
+        .init_resource::<DefaultFinished>()
+        .register_animation::<DefaultSystemAnim>()
+        .with_default_system()
+        .register_animation::<DecoupledAnim>()
+        .with_systems(
+            PostUpdate,
+            (tick_decoupled_primary, tick_decoupled_secondary).chain(),
+        )
+        .add_observer(
+            |_: On<AnimationFinished<DefaultSystemAnim>>, mut done: ResMut<DefaultFinished>| {
+                done.0 = true;
+            },
+        );
+
+    let default_entity = app.world_mut().spawn(DefaultSystemAnim).id();
+    let decoupled_entity = app.world_mut().spawn(DecoupledAnim).id();
+
+    // Frame 1: delta=0, Frames 2 & 3: 25ms + 25ms = 50ms
+    for _ in 0..3 {
+        app.update();
+    }
+
+    assert!(app.world().resource::<DefaultFinished>().0);
+    assert!(
+        app.world()
+            .get::<DefaultSystemAnim>(default_entity)
+            .is_none()
+    );
+
+    let counter = app
+        .world()
+        .get::<MacroCounterLike>(decoupled_entity)
+        .unwrap();
+    assert_eq!(counter.ticks, 2);
+    assert_eq!(counter.post_ticks, 2);
+    assert!(app.world().get::<DecoupledAnim>(decoupled_entity).is_none());
+}
+
+#[test]
+fn test_register_animation_in_time_context() {
+    #[derive(Default)]
+    struct CustomClock;
+
+    #[derive(Component, Default)]
+    struct ClockHits(usize);
+
+    #[derive(Component)]
+    #[require(ClockHits)]
+    struct DefaultClockAnim;
+
+    impl Animation for DefaultClockAnim {
+        fn configuration(&self) -> impl Into<AnimationConfiguration> {
+            forever()
+        }
+    }
+
+    #[derive(Component)]
+    #[require(ClockHits)]
+    struct CustomClockAnim;
+
+    impl Animation for CustomClockAnim {
+        fn configuration(&self) -> impl Into<AnimationConfiguration> {
+            forever()
+        }
+    }
+
+    fn tick_default(mut q: Query<&mut ClockHits, With<Tick<DefaultClockAnim>>>) {
+        for mut hits in &mut q {
+            hits.0 += 1;
+        }
+    }
+
+    fn tick_custom(mut q: Query<&mut ClockHits, With<Tick<CustomClockAnim>>>) {
+        for mut hits in &mut q {
+            hits.0 += 1;
+        }
+    }
+
+    let mut app = App::new();
+    app.add_plugins(TimePlugin)
+        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+            20,
+        )))
+        .init_resource::<Time<CustomClock>>()
+        .register_animation::<DefaultClockAnim>()
+        .with_systems(Update, tick_default)
+        .register_animation::<CustomClockAnim>()
+        .in_time_context::<CustomClock>()
+        .with_systems(Update, tick_custom);
+
+    let e_default = app.world_mut().spawn(DefaultClockAnim).id();
+    let e_custom = app.world_mut().spawn(CustomClockAnim).id();
+
+    // Pause virtual time (which drives Time<()>) and advance only CustomClock
+    app.world_mut().resource_mut::<Time<Virtual>>().pause();
+    app.world_mut()
+        .resource_mut::<Time<CustomClock>>()
+        .advance_by(Duration::from_millis(20));
+    app.update();
+
+    assert_eq!(app.world().get::<ClockHits>(e_default).unwrap().0, 0);
+    assert_eq!(app.world().get::<ClockHits>(e_custom).unwrap().0, 1);
+
+    // Unpause virtual time and advance CustomClock by zero so only Time<()> advances
+    app.world_mut().resource_mut::<Time<Virtual>>().unpause();
+    app.world_mut()
+        .resource_mut::<Time<CustomClock>>()
+        .advance_by(Duration::ZERO);
+    app.update();
+
+    assert_eq!(app.world().get::<ClockHits>(e_default).unwrap().0, 1);
+    assert_eq!(app.world().get::<ClockHits>(e_custom).unwrap().0, 1);
+}
+
+#[test]
+#[should_panic(expected = "was already registered")]
+fn test_register_animation_duplicate_panics() {
+    let mut app = App::new();
+    app.register_animation::<DecoupledAnim>()
+        .with_systems(Update, tick_decoupled_primary)
+        .register_animation::<DecoupledAnim>()
+        .with_systems(Update, tick_decoupled_secondary);
+}
+
 #[cfg(feature = "macros")]
 mod macro_tests {
     use core::{marker::PhantomData, time::Duration};
 
-    use bevy_app::App;
-    use bevy_ecs::{component::Component, query::Without, system::Query};
-    use bevy_time::{TimePlugin, TimeUpdateStrategy};
+    use bevy_app::{App, PostUpdate, Update};
+    use bevy_ecs::{
+        component::Component,
+        observer::On,
+        query::Without,
+        resource::Resource,
+        system::{Query, ResMut},
+    };
+    use bevy_time::{Time, TimePlugin, TimeUpdateStrategy};
 
-    use crate::{AnimationAppExt, PersistentTick, Tick, animation, duration_time};
+    use crate::{
+        Animation, AnimationAppExt, AnimationFinished, PersistentTick, Tick, animation, duration,
+        duration_time,
+    };
 
     #[derive(Component, Default)]
     struct MacroCounter(usize);
@@ -860,5 +1040,136 @@ mod macro_tests {
         assert_eq!(app.world().get::<MacroCounter>(e1).unwrap().0, 2);
         assert_eq!(app.world().get::<MacroCounter>(e2).unwrap().0, 6);
         assert_eq!(app.world().get::<MacroCounter>(e3).unwrap().0, 2);
+    }
+
+    #[derive(Component, Animation)]
+    struct DeriveDefaultStruct;
+
+    #[derive(Component, Animation)]
+    #[animation(config = duration_time(self.0))]
+    struct DeriveTupleStruct(Duration);
+
+    #[derive(Component, Animation)]
+    #[animation(config = {
+        match self {
+            DeriveEnum::Short => duration_time(Duration::from_millis(50)),
+            DeriveEnum::Long(d) => duration(*d),
+        }
+    })]
+    enum DeriveEnum {
+        Short,
+        Long(f32),
+    }
+
+    #[derive(Component, Animation)]
+    #[animation(config = duration_time(Duration::from_millis(50)))]
+    struct DeriveGenericAnim<T, const N: usize>(PhantomData<T>)
+    where
+        T: Send + Sync + 'static;
+
+    fn tick_derive_default(mut q: Query<(&Tick<DeriveDefaultStruct>, &mut MacroCounter)>) {
+        for (_, mut counter) in &mut q {
+            counter.0 += 1;
+        }
+    }
+
+    fn tick_derive_tuple(mut q: Query<(&Tick<DeriveTupleStruct>, &mut MacroCounter)>) {
+        for (_, mut counter) in &mut q {
+            counter.0 += 1;
+        }
+    }
+
+    fn tick_derive_enum(mut q: Query<(&Tick<DeriveEnum>, &mut MacroCounter)>) {
+        for (_, mut counter) in &mut q {
+            counter.0 += 1;
+        }
+    }
+
+    fn tick_derive_generic<T: Send + Sync + 'static, const N: usize>(
+        mut q: Query<(&Tick<DeriveGenericAnim<T, N>>, &mut MacroCounter)>,
+    ) {
+        for (_, mut counter) in &mut q {
+            counter.0 += N;
+        }
+    }
+
+    #[test]
+    fn test_derive_animation_macro() {
+        #[derive(Default)]
+        struct DeriveClock;
+
+        #[derive(Resource, Default)]
+        struct TupleFinished(bool);
+
+        let mut app = App::new();
+        app.add_plugins(TimePlugin)
+            .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+                25,
+            )))
+            .init_resource::<Time<DeriveClock>>()
+            .init_resource::<TupleFinished>()
+            .register_animation::<DeriveDefaultStruct>()
+            .with_systems(Update, tick_derive_default)
+            .register_animation::<DeriveTupleStruct>()
+            .in_time_context::<DeriveClock>()
+            .with_systems(Update, tick_derive_tuple)
+            .register_animation::<DeriveEnum>()
+            .with_systems(PostUpdate, tick_derive_enum)
+            .register_animation::<DeriveGenericAnim<u64, 4>>()
+            .with_systems(Update, tick_derive_generic::<u64, 4>)
+            .add_observer(
+                |_: On<AnimationFinished<DeriveTupleStruct>>, mut done: ResMut<TupleFinished>| {
+                    done.0 = true;
+                },
+            );
+
+        let e_default = app
+            .world_mut()
+            .spawn((DeriveDefaultStruct, MacroCounter::default()))
+            .id();
+        let e_tuple = app
+            .world_mut()
+            .spawn((
+                DeriveTupleStruct(Duration::from_millis(40)),
+                MacroCounter::default(),
+            ))
+            .id();
+        let e_enum_short = app
+            .world_mut()
+            .spawn((DeriveEnum::Short, MacroCounter::default()))
+            .id();
+        let e_enum_long = app
+            .world_mut()
+            .spawn((DeriveEnum::Long(1.0), MacroCounter::default()))
+            .id();
+        let e_generic = app
+            .world_mut()
+            .spawn((
+                DeriveGenericAnim::<u64, 4>(PhantomData),
+                MacroCounter::default(),
+            ))
+            .id();
+
+        // Frame 1: Time<()> delta=0; advance DeriveClock 25ms
+        app.world_mut()
+            .resource_mut::<Time<DeriveClock>>()
+            .advance_by(Duration::from_millis(25));
+        app.update();
+
+        // Frames 2 & 3: Time<()> advances 25ms + 25ms = 50ms; advance DeriveClock 25ms once more
+        app.world_mut()
+            .resource_mut::<Time<DeriveClock>>()
+            .advance_by(Duration::from_millis(25));
+        app.update();
+        app.update();
+
+        assert_eq!(app.world().get::<MacroCounter>(e_default).unwrap().0, 2);
+        assert_eq!(app.world().get::<MacroCounter>(e_tuple).unwrap().0, 2);
+        assert!(app.world().resource::<TupleFinished>().0);
+        assert_eq!(app.world().get::<MacroCounter>(e_enum_short).unwrap().0, 2);
+        assert!(app.world().get::<DeriveEnum>(e_enum_short).is_none());
+        assert_eq!(app.world().get::<MacroCounter>(e_enum_long).unwrap().0, 2);
+        assert!(app.world().get::<DeriveEnum>(e_enum_long).is_some());
+        assert_eq!(app.world().get::<MacroCounter>(e_generic).unwrap().0, 8);
     }
 }

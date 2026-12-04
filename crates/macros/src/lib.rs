@@ -1,8 +1,9 @@
 use proc_macro::TokenStream;
 use quote::{ToTokens, quote};
 use syn::{
-    FnArg, GenericArgument, GenericParam, ItemFn, Meta, PatType, PathArguments, Signature, Token,
-    Type, TypePath, TypeReference, TypeTuple, parse_macro_input, punctuated::Punctuated,
+    Data, DeriveInput, FnArg, GenericArgument, GenericParam, ItemFn, Meta, PatType, PathArguments,
+    Signature, Token, Type, TypePath, TypeReference, TypeTuple, parse_macro_input,
+    punctuated::Punctuated,
 };
 
 fn crate_path() -> syn::Path {
@@ -109,6 +110,77 @@ pub fn animation(attr: TokenStream, item: TokenStream) -> TokenStream {
                 )
             }
 
+            fn configuration(
+                &self,
+            ) -> impl ::core::convert::Into<#root::__macro_exports::AnimationConfiguration> {
+                #config
+            }
+        }
+    };
+
+    expanded.into()
+}
+
+#[proc_macro_derive(Animation, attributes(animation))]
+pub fn derive_animation(input: TokenStream) -> TokenStream {
+    let input = parse_macro_input!(input as DeriveInput);
+
+    match &input.data {
+        Data::Struct(_) | Data::Enum(_) => {}
+        Data::Union(u) => {
+            return syn::Error::new_spanned(
+                u.union_token,
+                "`#[derive(Animation)]` only supports structs and enums",
+            )
+            .to_compile_error()
+            .into();
+        }
+    }
+
+    let mut config = None;
+
+    for attr in &input.attrs {
+        if !attr.path().is_ident("animation") {
+            continue;
+        }
+
+        let args = match attr.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated) {
+            Ok(args) => args,
+            Err(err) => return err.to_compile_error().into(),
+        };
+
+        for arg in args {
+            match arg {
+                Meta::NameValue(nv) if nv.path.is_ident("config") => {
+                    if config.is_some() {
+                        return syn::Error::new_spanned(nv.path, "Duplicate `config` argument")
+                            .to_compile_error()
+                            .into();
+                    }
+                    config = Some(nv.value);
+                }
+                other => {
+                    return syn::Error::new_spanned(other, "Expected `config = <expression>`")
+                        .to_compile_error()
+                        .into();
+                }
+            }
+        }
+    }
+
+    let root = crate_path();
+
+    let config = config.unwrap_or_else(|| {
+        syn::parse_quote! {
+            #root::__macro_exports::forever()
+        }
+    });
+
+    let ident = &input.ident;
+    let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
+
+    let expanded = quote! {
+        impl #impl_generics #root::__macro_exports::Animation for #ident #ty_generics #where_clause {
             fn configuration(
                 &self,
             ) -> impl ::core::convert::Into<#root::__macro_exports::AnimationConfiguration> {

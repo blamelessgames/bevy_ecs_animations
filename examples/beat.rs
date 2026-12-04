@@ -10,8 +10,10 @@ const BEAT_INTERVAL: f64 = 2.0;
 fn main() -> AppExit {
     App::new()
         .add_plugins(DefaultPlugins)
-        .add_animation::<Metronome>()
-        .add_animation::<BeatPulse>()
+        .register_animation::<Metronome>()
+        .with_systems(Update, tick_metronome)
+        .register_animation::<BeatPulse>()
+        .with_systems(Update, tick_beat_pulse)
         .add_systems(Startup, startup)
         .add_systems(Update, (spawn_on_click, update_hud))
         .run()
@@ -26,10 +28,10 @@ struct BeatAssets {
 struct HudText;
 
 /// Continuous beat indicator running on the same clock period as `BEAT_INTERVAL`.
-#[derive(Component)]
+#[derive(Component, Animation)]
+#[animation(config = duration_f64(BEAT_INTERVAL).repeat(u32::MAX))]
 struct Metronome;
 
-#[animation(config = duration_f64(BEAT_INTERVAL).repeat(u32::MAX))]
 fn tick_metronome(
     mut rings: Query<(
         &mut Transform,
@@ -53,10 +55,10 @@ fn tick_metronome(
 /// An animation queued to start at an exact timestamp on `Time::elapsed()`.
 /// Entities spawned at different moments in the same beat window share the same
 /// `start_at` timestamp, so they wait quietly and burst in unison on the beat.
-#[derive(Component)]
+#[derive(Component, Animation)]
+#[animation(config = duration(1.2).start_at_f64(self.0).despawn_entity())]
 struct BeatPulse(f64);
 
-#[animation(config = duration(1.2).start_at_f64(self.0).despawn_entity())]
 fn tick_beat_pulse(
     mut pulses: Query<(
         &mut Transform,

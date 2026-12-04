@@ -1,6 +1,7 @@
 # Changes
 
 ### 0.20.4
+- new derive macro and registration style, to be somewhat more idiomatically "bevy"
 - lots of quality stuff
     - fix timeline edge cases, finish() state handling, and AnimationRepeated events
     - fix #[animation] macro path resolution, generics, and tick type extraction

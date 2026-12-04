@@ -7,7 +7,7 @@ use core::{
     time::Duration,
 };
 
-use bevy_app::{App, Plugin};
+use bevy_app::{App, Plugin, Update};
 use bevy_ecs::{
     component::Component,
     entity::Entity,
@@ -32,15 +32,11 @@ mod test;
 pub use config::*;
 
 /// Core trait to define a [`Component`] as an animation, which associates it with a
-/// system that inserts [`Tick`] `Components` on entities that have the animation
-/// inserted, according to a timeline configured by the component instance.
+/// timeline configured by the component instance.
 ///
 /// Use it like
 /// ```
-/// use bevy::{
-///     prelude::*,
-///     ecs::schedule::ScheduleLabel,
-/// };
+/// use bevy::prelude::*;
 /// use bevy_ecs_animations::*;
 ///
 /// #[derive(Component, Default)]
@@ -56,10 +52,6 @@ pub use config::*;
 /// }
 ///
 /// impl Animation for Fade {
-///     fn system() -> (impl ScheduleLabel, TickSystemConfigs) {
-///         (Update, tick_fade.into_configs())
-///     }
-///
 ///     fn configuration(&self) -> impl Into<AnimationConfiguration> {
 ///         2.5
 ///     }
@@ -67,7 +59,8 @@ pub use config::*;
 ///
 /// fn setup(app: &mut App) {
 ///     app
-///         .add_animation::<Fade>()
+///         .register_animation::<Fade>()
+///         .with_systems(Update, tick_fade)
 ///         .add_systems(Startup, |mut commands: Commands| {
 ///             commands.spawn((Fade, Alpha::default()));
 ///         });
@@ -87,10 +80,17 @@ pub use config::*;
 /// If you'd prefer to avoid insertion and removal costs for the `Tick` component, see
 /// [`PersistentTick`].
 ///
-/// The [`animation`](super::animation) macro can automatically implement this trait
-/// for most cases
+/// The [`Animation`](derive@super::Animation) derive macro (or [`animation`](super::animation)
+/// attribute macro) can automatically implement this trait for most cases.
 pub trait Animation: Component + 'static {
-    /// Configuration for the animation's tick system, which can be any valid Bevy system.
+    /// Optional default configuration for the animation's tick system when registered via
+    /// [`add_animation`](AnimationAppExt::add_animation),
+    /// [`add_animation_in_time_context`](AnimationAppExt::add_animation_in_time_context), or
+    /// [`AnimationBuilder::with_default_system`].
+    ///
+    /// Defaults to a no-op system in [`Update`]. When using
+    /// [`AnimationAppExt::register_animation`] with [`AnimationBuilder::with_systems`],
+    /// this method is ignored and the systems passed to registration are used instead.
     ///
     /// Your system will be scheduled between this plugin's internal systems, one that prepares
     /// your tick and one that clean things up, and all systems will be added to a type-specific
@@ -126,11 +126,13 @@ pub trait Animation: Component + 'static {
     /// `.run_if(...)` to [`AnimationSystems`] via [`App::configure_sets`] instead. You can also
     /// control individual animations via [`AnimationController`] or
     /// [commands](AnimationCommandsExt), or pause a dedicated [`Time`] context via
-    /// [`add_animation_in_time_context`](AnimationAppExt::add_animation_in_time_context).
+    /// [`AnimationBuilder::in_time_context`].
     ///
     /// Note that [`TickSystemConfigs`] is just a nice type alias to make things
     /// readable, there's nothing special about a tick system as far as this crate is concerned
-    fn system() -> (impl ScheduleLabel, TickSystemConfigs);
+    fn system() -> (impl ScheduleLabel, TickSystemConfigs) {
+        (Update, (|| {}).into_configs())
+    }
 
     /// The configuration of the animation, minimally a duration.
     /// As [`AnimationConfiguration`] implements `From<f32>` you can just
@@ -272,37 +274,106 @@ impl Default for AnimationRegistry {
     }
 }
 
-/// Extends [`App`] with a registration function for [`Animation`]s, enabling the plugin
-/// to maintain a timeline for the system processing ticks
+/// Builder returned by [`AnimationAppExt::register_animation`] to configure and finalize
+/// registration of an [`Animation`] component with an [`App`].
+#[must_use = "animations do nothing unless finalized with `.with_systems(...)` or `.with_default_system()`"]
+pub struct AnimationBuilder<'a, A, C = ()> {
+    app: &'a mut App,
+    _marker: PhantomData<fn() -> (A, C)>,
+}
+
+impl<'a, A: Animation, C: Default + Send + Sync + 'static> AnimationBuilder<'a, A, C> {
+    /// Selects a non-default [`Time`] context `NewC` for this animation's timeline.
+    pub fn in_time_context<NewC: Default + Send + Sync + 'static>(
+        self,
+    ) -> AnimationBuilder<'a, A, NewC> {
+        AnimationBuilder {
+            app: self.app,
+            _marker: PhantomData,
+        }
+    }
+
+    /// Finalizes registration in `schedule` with the provided tick `systems`.
+    pub fn with_systems<M>(
+        self,
+        schedule: impl ScheduleLabel,
+        systems: impl IntoScheduleConfigs<ScheduleSystem, M>,
+    ) -> &'a mut App {
+        register_animation_type::<A>(self.app);
+        setup_animation::<A, C, M>(self.app, schedule, systems);
+        self.app
+    }
+
+    /// Finalizes registration using [`Animation::system`].
+    pub fn with_default_system(self) -> &'a mut App {
+        let (schedule, system) = A::system();
+        self.with_systems(schedule, system)
+    }
+}
+
+/// Extends [`App`] with registration functions for [`Animation`]s, enabling the plugin
+/// to maintain a timeline for the system(s) processing ticks
 pub trait AnimationAppExt {
-    /// Registers a [`Component`] that implements [`Animation`] with your app, using the
-    /// default [`Time`] context for the configured schedule to create ticking systems
+    /// Registers a [`Component`] that implements [`Animation`] with your app, using
+    /// [`Animation::system`] and the default [`Time`] context.
+    fn add_animation<A: Animation>(&mut self) -> &mut Self;
+
+    /// Registers a [`Component`] that implements [`Animation`] with your app, using
+    /// [`Animation::system`] and the supplied [`Time`] context.
+    fn add_animation_in_time_context<A: Animation, C: Default + Send + Sync + 'static>(
+        &mut self,
+    ) -> &mut Self;
+
+    /// Begins registering a [`Component`] that implements [`Animation`] with your app.
+    /// Finish registration by calling [`AnimationBuilder::with_systems`] or
+    /// [`AnimationBuilder::with_default_system`].
     ///
     /// ```
-    /// use bevy::{prelude::*, ecs::schedule::ScheduleLabel};
+    /// use bevy::prelude::*;
     /// use bevy_ecs_animations::*;
     ///
-    /// #[derive(Component)]
+    /// #[derive(Component, Animation)]
+    /// #[animation(config = 1.0)]
     /// struct YourAnimation;
     ///
-    /// #[animation(config = 1.0)]
-    /// fn tick_animation(_:Query<&Tick<YourAnimation>>) {
+    /// fn tick_animation(_: Query<&Tick<YourAnimation>>) {
     ///     // animate something. anything. everything!
     /// }
     ///
     /// fn plugin(app: &mut App) {
     ///     // this makes the magic happen
-    ///     app.add_animation::<YourAnimation>();
+    ///     app.register_animation::<YourAnimation>()
+    ///         .with_systems(Update, tick_animation);
     /// }
-    ///
     /// ```
-    fn add_animation<A: Animation>(&mut self) -> &mut Self;
+    fn register_animation<A: Animation>(&mut self) -> AnimationBuilder<'_, A>;
+}
 
-    /// Registers a [`Component`] that implements [`Animation`] with your app, using the
-    /// supplied [`Time`] context for the configured schedule to create ticking systems
-    fn add_animation_in_time_context<A: Animation, C: Default + Send + Sync + 'static>(
-        &mut self,
-    ) -> &mut Self;
+fn register_animation_type<A: Animation>(app: &mut App) {
+    if !app
+        .world_mut()
+        .get_resource_or_init::<AnimationRegistry>()
+        .0
+        .insert(TypeId::of::<A>())
+    {
+        panic!("Animation \"{}\" was already registered", type_name::<A>());
+    }
+}
+
+fn setup_animation<A: Animation, C: Default + Send + Sync + 'static, M>(
+    app: &mut App,
+    schedule: impl ScheduleLabel,
+    systems: impl IntoScheduleConfigs<ScheduleSystem, M>,
+) {
+    app.add_systems(
+        schedule,
+        (ticker::<A, C>, systems, post_tick::<A>)
+            .chain()
+            .in_set(AnimationSystems::<A>::default()),
+    )
+    .add_observer(on_insert::<A>)
+    .add_observer(on_remove::<A>)
+    .register_required_components::<A, InternalAnimationState<A>>();
 }
 
 impl AnimationAppExt for App {
@@ -313,16 +384,15 @@ impl AnimationAppExt for App {
     fn add_animation_in_time_context<A: Animation, C: Default + Send + Sync + 'static>(
         &mut self,
     ) -> &mut Self {
-        if !self
-            .world_mut()
-            .get_resource_or_init::<AnimationRegistry>()
-            .0
-            .insert(TypeId::of::<A>())
-        {
-            panic!("Animation \"{}\" was already registered", type_name::<A>());
-        }
-
+        register_animation_type::<A>(self);
         self.add_plugins(AnimationPlugin::<A, C>::default())
+    }
+
+    fn register_animation<A: Animation>(&mut self) -> AnimationBuilder<'_, A> {
+        AnimationBuilder {
+            app: self,
+            _marker: PhantomData,
+        }
     }
 }
 
@@ -336,10 +406,10 @@ impl AnimationAppExt for App {
 /// use bevy::prelude::*;
 /// use bevy_ecs_animations::*;
 ///
-/// #[derive(Component)]
+/// #[derive(Component, Animation)]
+/// #[animation(config = 1.0)]
 /// struct MyAnimation;
 ///
-/// #[animation(config = 1.0)]
 /// fn tick_my_animation(_: Query<&Tick<MyAnimation>>) {}
 ///
 /// fn should_animate() -> bool {
@@ -347,10 +417,12 @@ impl AnimationAppExt for App {
 /// }
 ///
 /// fn plugin(app: &mut App) {
-///     app.add_animation::<MyAnimation>().configure_sets(
-///         Update,
-///         AnimationSystems::<MyAnimation>::default().run_if(should_animate),
-///     );
+///     app.register_animation::<MyAnimation>()
+///         .with_systems(Update, tick_my_animation)
+///         .configure_sets(
+///             Update,
+///             AnimationSystems::<MyAnimation>::default().run_if(should_animate),
+///         );
 /// }
 /// ```
 ///
@@ -358,7 +430,7 @@ impl AnimationAppExt for App {
 /// currently active [`Tick`] components, and the underlying [`Time`] resource continues
 /// advancing (which still affects timestamped [`start_at`](AnimationConfiguration::start_at)
 /// starts). If you need clock time itself to pause, use
-/// [`add_animation_in_time_context`](AnimationAppExt::add_animation_in_time_context)
+/// [`AnimationBuilder::in_time_context`] with a paused [`Time`] context instead.
 /// with a paused [`Time`] context instead.
 pub struct AnimationSystems<A: Animation>(PhantomData<fn() -> A>);
 
@@ -402,103 +474,101 @@ impl<A: Animation> Hash for AnimationSystems<A> {
     }
 }
 
+fn ticker<A: Animation, C: Default + Send + Sync + 'static>(
+    mut animations: Query<(
+        Entity,
+        &mut InternalAnimationState<A>,
+        Has<Tick<A>>,
+        Has<PersistentTick<A>>,
+    )>,
+    mut commands: Commands,
+    time: Res<Time<C>>,
+) {
+    let time = time.as_generic();
+    for (entity, mut state, has_tick, has_persistent_tick) in animations.iter_mut() {
+        if let Some(tick) = state.tick(&time) {
+            if has_persistent_tick {
+                commands.entity(entity).insert(PersistentTick(Some(tick)));
+            } else {
+                commands.entity(entity).insert(tick);
+            }
+            continue;
+        };
+
+        if has_tick {
+            // this system can end up trying to remove this component from an animation in the same
+            // frame as a despawn and the order is who knows what so we do this silently
+            commands
+                .entity(entity)
+                .queue_silenced(|mut entity: EntityWorldMut| {
+                    entity.remove::<Tick<A>>();
+                });
+        }
+
+        if has_persistent_tick {
+            commands.entity(entity).insert(PersistentTick::<A>(None));
+        }
+    }
+}
+
+fn post_tick<A: Animation>(
+    mut animations: Query<(
+        Entity,
+        &mut InternalAnimationState<A>,
+        Option<&Tick<A>>,
+        Option<&PersistentTick<A>>,
+    )>,
+    mut commands: Commands,
+) {
+    for (entity, mut state, maybe_tick, maybe_persistent_tick) in animations.iter_mut() {
+        let Some(tick) = maybe_tick
+            .copied()
+            .or(maybe_persistent_tick.and_then(|maybe| maybe.0))
+        else {
+            continue;
+        };
+
+        if tick.finished {
+            state.repetition_finished();
+        }
+
+        if state.just_repeated() && state.configuration.events {
+            commands.entity(entity).trigger(animation_repeated::<A>);
+        }
+
+        if state.finished() {
+            if maybe_tick.is_some() {
+                commands.entity(entity).remove::<Tick<A>>();
+            }
+
+            if state.configuration.events {
+                commands.entity(entity).trigger(animation_finished::<A>);
+            }
+            // we aren't quiet about these moves because they're in the public API,
+            // so we should warn on things going wrong since that's the user asking
+            // for the wrong thing
+            match state.configuration.removal {
+                RemovalOptions::AnimationComponents => {
+                    commands.entity(entity).remove::<(A, PersistentTick<A>)>();
+                }
+                RemovalOptions::Entity => {
+                    commands.entity(entity).despawn();
+                }
+                // annoyingly can not combine this because guards apply to the whole arm?
+                RemovalOptions::Default if maybe_tick.is_some() => {
+                    commands.entity(entity).remove::<(A, Tick<A>)>();
+                }
+                RemovalOptions::Default | RemovalOptions::Nothing => { /* just so */ }
+            }
+        }
+    }
+}
+
 #[derive(Copy, Clone)]
 struct AnimationPlugin<A: Animation, C: Default + Send + Sync + 'static>(
     PhantomData<fn() -> A>,
     PhantomData<fn() -> C>,
 );
-
-impl<A: Animation, C: Default + Send + Sync + 'static> AnimationPlugin<A, C> {
-    fn ticker(
-        mut animations: Query<(
-            Entity,
-            &mut InternalAnimationState<A>,
-            Has<Tick<A>>,
-            Has<PersistentTick<A>>,
-        )>,
-        mut commands: Commands,
-        time: Res<Time<C>>,
-    ) {
-        let time = time.as_generic();
-        for (entity, mut state, has_tick, has_persistent_tick) in animations.iter_mut() {
-            if let Some(tick) = state.tick(&time) {
-                if has_persistent_tick {
-                    commands.entity(entity).insert(PersistentTick(Some(tick)));
-                } else {
-                    commands.entity(entity).insert(tick);
-                }
-                continue;
-            };
-
-            if has_tick {
-                // this system can end up trying to remove this component from an animation in the same
-                // frame as a despawn and the order is who knows what so we do this silently
-                commands
-                    .entity(entity)
-                    .queue_silenced(|mut entity: EntityWorldMut| {
-                        entity.remove::<Tick<A>>();
-                    });
-            }
-
-            if has_persistent_tick {
-                commands.entity(entity).insert(PersistentTick::<A>(None));
-            }
-        }
-    }
-
-    fn post_tick(
-        mut animations: Query<(
-            Entity,
-            &mut InternalAnimationState<A>,
-            Option<&Tick<A>>,
-            Option<&PersistentTick<A>>,
-        )>,
-        mut commands: Commands,
-    ) {
-        for (entity, mut state, maybe_tick, maybe_persistent_tick) in animations.iter_mut() {
-            let Some(tick) = maybe_tick
-                .copied()
-                .or(maybe_persistent_tick.and_then(|maybe| maybe.0))
-            else {
-                continue;
-            };
-
-            if tick.finished {
-                state.repetition_finished();
-            }
-
-            if state.just_repeated() && state.configuration.events {
-                commands.entity(entity).trigger(animation_repeated::<A>);
-            }
-
-            if state.finished() {
-                if maybe_tick.is_some() {
-                    commands.entity(entity).remove::<Tick<A>>();
-                }
-
-                if state.configuration.events {
-                    commands.entity(entity).trigger(animation_finished::<A>);
-                }
-                // we aren't quiet about these moves because they're in the public API,
-                // so we should warn on things going wrong since that's the user asking
-                // for the wrong thing
-                match state.configuration.removal {
-                    RemovalOptions::AnimationComponents => {
-                        commands.entity(entity).remove::<(A, PersistentTick<A>)>();
-                    }
-                    RemovalOptions::Entity => {
-                        commands.entity(entity).despawn();
-                    }
-                    // annoyingly can not combine this because guards apply to the whole arm?
-                    RemovalOptions::Default if maybe_tick.is_some() => {
-                        commands.entity(entity).remove::<(A, Tick<A>)>();
-                    }
-                    RemovalOptions::Default | RemovalOptions::Nothing => { /* just so */ }
-                }
-            }
-        }
-    }
-}
 
 impl<A: Animation, C: Default + Send + Sync + 'static> Default for AnimationPlugin<A, C> {
     fn default() -> Self {
@@ -509,19 +579,7 @@ impl<A: Animation, C: Default + Send + Sync + 'static> Default for AnimationPlug
 impl<A: Animation, C: Default + Send + Sync + 'static> Plugin for AnimationPlugin<A, C> {
     fn build(&self, app: &mut App) {
         let (schedule, tick_system) = A::system();
-        app.add_systems(
-            schedule,
-            (
-                AnimationPlugin::<A, C>::ticker,
-                tick_system,
-                AnimationPlugin::<A, C>::post_tick,
-            )
-                .chain()
-                .in_set(AnimationSystems::<A>::default()),
-        )
-        .add_observer(on_insert::<A>)
-        .add_observer(on_remove::<A>)
-        .register_required_components::<A, InternalAnimationState<A>>();
+        setup_animation::<A, C, _>(app, schedule, tick_system);
     }
 }
 

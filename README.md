@@ -7,7 +7,7 @@
 An ECS approach to procedural animation in the Bevy engine
 
 ## What is it?
-This crate gives you a lightweight, opinionated timeline manager with minimal ceremony. You define a normal `Component` that implements the `Animation` trait, add it to the app with `add_animation`, and insert instances on entities you want to animate.
+This crate gives you a lightweight, opinionated timeline manager with minimal ceremony. You define a normal `Component` that implements the `Animation` trait (usually via `#[derive(Animation)]`), register it with the app via `register_animation`, and insert instances on entities you want to animate.
 
 While the animation is active, a Tick component is automatically added to the entity. Your system reads this Tick to know where you are in the timeline (via `t`, `dt`, and so on).
 
@@ -29,18 +29,18 @@ use bevy_ecs_animations::*;
 #[derive(Component, Default)]
 struct Alpha(f32);
 
-#[derive(Component)]
-enum Fade {
-    In,
-    Out,
-}
-
+#[derive(Component, Animation)]
 #[animation(config = {
     match *self {
         Fade::In => AnimationConfiguration::duration(2.5),
         Fade::Out => AnimationConfiguration::duration(2.5).play_in_reverse(),
     }
 })]
+enum Fade {
+    In,
+    Out,
+}
+
 fn tick_fade(mut fades: Query<(&Tick<Fade>, &mut Alpha)>) {
     for (tick, mut alpha) in fades.iter_mut() {
        alpha.0 = tick.normalized_t;
@@ -51,7 +51,8 @@ fn tick_fade(mut fades: Query<(&Tick<Fade>, &mut Alpha)>) {
 fn run_app() -> AppExit {
     App::new()
         .add_plugins(MinimalPlugins)
-        .add_animation::<Fade>()
+        .register_animation::<Fade>()
+        .with_systems(Update, tick_fade)
         .add_systems(Startup, |mut commands: Commands| {
             commands.spawn((Fade::In, Alpha::default()));
         })

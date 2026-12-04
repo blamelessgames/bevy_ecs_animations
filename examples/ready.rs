@@ -2,14 +2,16 @@
 //! controller interfaces, and animating properties that bevy_animation makes somewhat annoying
 use std::f32::consts::*;
 
-use bevy::{ecs::schedule::ScheduleLabel, prelude::*};
+use bevy::prelude::*;
 use bevy_ecs_animations::{combinators::*, *};
 
 fn main() -> AppExit {
     App::new()
         .add_plugins(DefaultPlugins)
-        .add_animation::<ReadyLetter>()
-        .add_animation::<PleaseSpawnReady>()
+        .register_animation::<ReadyLetter>()
+        .with_systems(FixedUpdate, tick_ready_letter)
+        .register_animation::<PleaseSpawnReady>()
+        .with_default_system()
         .add_systems(Startup, startup)
         .add_observer(please_spawn_ready)
         .run()
@@ -20,7 +22,13 @@ struct Ready;
 
 const READY: &str = "READY";
 
-#[derive(Component)]
+#[derive(Component, Animation)]
+#[animation(
+    config = duration(Self::DURATION)
+        // each letter has a slightly longer delay than the letter before
+        .delay_by(self.delay())
+        .remove_nothing()
+)]
 struct ReadyLetter(usize);
 
 impl ReadyLetter {
@@ -74,15 +82,6 @@ impl ReadyLetter {
     }
 }
 
-// serves as a test for the animation macro
-#[animation(
-    config =
-     duration(Self::DURATION)
-        // each letter has a slightly longer delay than the letter before
-        .delay_by(self.delay())
-        .remove_nothing(),
-    schedule = FixedUpdate
-)]
 fn tick_ready_letter(
     mut ready_letters: Query<(
         &ReadyLetter,
@@ -125,28 +124,9 @@ fn startup(mut commands: Commands) {
     commands.spawn(PleaseSpawnReady);
 }
 
-#[derive(Component)]
+#[derive(Component, Animation)]
+#[animation(config = duration(0.5).despawn_entity())]
 struct PleaseSpawnReady;
-
-// if you want to do something weird with the system, you can define the trait yourself
-impl Animation for PleaseSpawnReady {
-    fn configuration(&self) -> impl Into<AnimationConfiguration> {
-        duration(0.5).despawn_entity()
-    }
-
-    fn system() -> (impl ScheduleLabel, TickSystemConfigs) {
-        (
-            Update,
-            (|| {
-                // since we're using this as a fancy timer for an observer there's actually
-                // nothing to do here. in a release build i suspect this would get optimized
-                // down to nothing at all but don't take my word for it, i didn't godbolt it
-                // or anything
-            })
-            .into_configs(),
-        )
-    }
-}
 
 fn please_spawn_ready(_: On<AnimationFinished<PleaseSpawnReady>>, mut commands: Commands) {
     let text_font = TextFont {
