@@ -737,6 +737,43 @@ fn test_finish_edge_cases() {
 }
 
 #[test]
+fn test_manual_event_trigger() {
+    #[derive(Resource, Default)]
+    struct Counts {
+        repeated: usize,
+        finished: usize,
+    }
+
+    let mut app = App::new();
+    app.init_resource::<Counts>();
+    let target = app.world_mut().spawn_empty().id();
+    app.world_mut()
+        .entity_mut(target)
+        .observe(
+            |_: On<AnimationRepeated<ConfigurableAnim>>, mut counts: ResMut<Counts>| {
+                counts.repeated += 1;
+            },
+        )
+        .observe(
+            |_: On<AnimationFinished<ConfigurableAnim>>, mut counts: ResMut<Counts>| {
+                counts.finished += 1;
+            },
+        );
+
+    app.world_mut()
+        .trigger(AnimationRepeated::<ConfigurableAnim>::new(target));
+    app.world_mut()
+        .commands()
+        .entity(target)
+        .trigger(AnimationFinished::<ConfigurableAnim>::new);
+    app.update();
+
+    let counts = app.world().resource::<Counts>();
+    assert_eq!(counts.repeated, 1);
+    assert_eq!(counts.finished, 1);
+}
+
+#[test]
 fn test_debug_impls_without_animation_debug_bound() {
     #[derive(Component)]
     struct NonDebugAnim;
@@ -748,8 +785,8 @@ fn test_debug_impls_without_animation_debug_bound() {
     }
 
     let persistent = PersistentTick::<NonDebugAnim>::default();
-    let finished = super::animation_finished::<NonDebugAnim>(Entity::PLACEHOLDER);
-    let repeated = super::animation_repeated::<NonDebugAnim>(Entity::PLACEHOLDER);
+    let finished = AnimationFinished::<NonDebugAnim>::new(Entity::PLACEHOLDER);
+    let repeated = AnimationRepeated::<NonDebugAnim>::new(Entity::PLACEHOLDER);
 
     assert!(format!("{persistent:?}").contains("PersistentTick"));
     assert!(format!("{finished:?}").contains("AnimationFinished"));

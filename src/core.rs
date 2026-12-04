@@ -511,7 +511,7 @@ fn post_tick<A: Animation>(
         }
 
         if state.just_repeated() && state.configuration.events {
-            commands.entity(entity).trigger(animation_repeated::<A>);
+            commands.entity(entity).trigger(AnimationRepeated::<A>::new);
         }
 
         if state.finished() {
@@ -520,7 +520,7 @@ fn post_tick<A: Animation>(
             }
 
             if state.configuration.events {
-                commands.entity(entity).trigger(animation_finished::<A>);
+                commands.entity(entity).trigger(AnimationFinished::<A>::new);
             }
             // we aren't quiet about these moves because they're in the public API,
             // so we should warn on things going wrong since that's the user asking
@@ -586,28 +586,34 @@ fn on_remove<A: Animation>(state: On<Remove<A>>, mut commands: Commands) {
 #[derive(EntityEvent)]
 pub struct AnimationFinished<A: Animation>(#[event_target] Entity, PhantomData<fn() -> A>);
 
+impl<A: Animation> AnimationFinished<A> {
+    /// Creates an [`AnimationFinished`] event targeting `entity`.
+    pub const fn new(entity: Entity) -> Self {
+        Self(entity, PhantomData)
+    }
+}
+
 impl<A: Animation> Debug for AnimationFinished<A> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_tuple("AnimationFinished").field(&self.0).finish()
     }
 }
 
-fn animation_finished<A: Animation>(entity: Entity) -> AnimationFinished<A> {
-    AnimationFinished(entity, PhantomData)
-}
-
 /// Observe an entity to get notified when an animation repeats
 #[derive(EntityEvent)]
 pub struct AnimationRepeated<A: Animation>(#[event_target] Entity, PhantomData<fn() -> A>);
+
+impl<A: Animation> AnimationRepeated<A> {
+    /// Creates an [`AnimationRepeated`] event targeting `entity`.
+    pub const fn new(entity: Entity) -> Self {
+        Self(entity, PhantomData)
+    }
+}
 
 impl<A: Animation> Debug for AnimationRepeated<A> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_tuple("AnimationRepeated").field(&self.0).finish()
     }
-}
-
-fn animation_repeated<A: Animation>(entity: Entity) -> AnimationRepeated<A> {
-    AnimationRepeated(entity, PhantomData)
 }
 
 /// The state of the animation. Users are free to inspect it!

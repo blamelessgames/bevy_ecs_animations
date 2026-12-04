@@ -3,6 +3,7 @@
 ### 0.20.4
 - new derive macro and registration style, to be somewhat more idiomatically "bevy"
 - deprecated existing registration API
+- made event construction public, for tests
 - lots of quality stuff
     - fix timeline edge cases, finish() state handling, and AnimationRepeated events
     - fix #[animation] macro path resolution, generics, and tick type extraction
