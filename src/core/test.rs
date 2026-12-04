@@ -249,10 +249,6 @@ fn tick_test_animation(
 }
 
 impl Animation for TestAnimation {
-    fn system() -> (impl bevy_ecs::schedule::ScheduleLabel, TickSystemConfigs) {
-        (Update, tick_test_animation.into_configs())
-    }
-
     fn configuration(&self) -> impl Into<AnimationConfiguration> {
         duration(0.5)
     }
@@ -280,10 +276,6 @@ fn tick_test_animation2(
 }
 
 impl Animation for TestAnimation2 {
-    fn system() -> (impl bevy_ecs::schedule::ScheduleLabel, TickSystemConfigs) {
-        (Update, tick_test_animation2.into_configs())
-    }
-
     fn configuration(&self) -> impl Into<AnimationConfiguration> {
         duration(0.55)
     }
@@ -304,8 +296,10 @@ fn test_basics() {
         )))
         .init_resource::<Animation1Finished>()
         .init_resource::<Animation2Finished>()
-        .add_animation::<TestAnimation>()
-        .add_animation::<TestAnimation2>()
+        .register_animation::<TestAnimation>()
+        .with_systems(Update, tick_test_animation)
+        .register_animation::<TestAnimation2>()
+        .with_systems(Update, tick_test_animation2)
         .add_systems(Startup, |mut commands: Commands| {
             commands.spawn((TestAnimation, TestAnimation2));
         })
@@ -476,10 +470,6 @@ struct MultiFinishAnim {
 }
 
 impl Animation for MultiFinishAnim {
-    fn system() -> (impl bevy_ecs::schedule::ScheduleLabel, TickSystemConfigs) {
-        (Update, (|| {}).into_configs())
-    }
-
     fn configuration(&self) -> impl Into<AnimationConfiguration> {
         duration_time(Duration::from_secs_f32(self.duration))
             .start_at(self.start_at)
@@ -498,7 +488,8 @@ fn test_post_tick_skips_inactive_without_aborting() {
             100,
         )))
         .init_resource::<FinishedCount>()
-        .add_animation::<MultiFinishAnim>()
+        .register_animation::<MultiFinishAnim>()
+        .with_no_system()
         .add_observer(
             |_: On<AnimationFinished<MultiFinishAnim>>, mut count: ResMut<FinishedCount>| {
                 count.0 += 1;
@@ -607,10 +598,6 @@ fn test_large_duration_saturates_without_overflow() {
 struct ConfigurableAnim(AnimationConfiguration);
 
 impl Animation for ConfigurableAnim {
-    fn system() -> (impl bevy_ecs::schedule::ScheduleLabel, TickSystemConfigs) {
-        (Update, (|| {}).into_configs())
-    }
-
     fn configuration(&self) -> impl Into<AnimationConfiguration> {
         self.0
     }
@@ -630,7 +617,8 @@ fn test_animation_repeated_and_finished_events() {
             100,
         )))
         .init_resource::<Counts>()
-        .add_animation::<ConfigurableAnim>()
+        .register_animation::<ConfigurableAnim>()
+        .with_no_system()
         .add_observer(
             |_: On<AnimationRepeated<ConfigurableAnim>>, mut counts: ResMut<Counts>| {
                 counts.repeated += 1;
@@ -717,7 +705,8 @@ fn test_finish_edge_cases() {
             16,
         )))
         .init_resource::<Counts>()
-        .add_animation::<ConfigurableAnim>()
+        .register_animation::<ConfigurableAnim>()
+        .with_no_system()
         .add_observer(
             |_: On<AnimationRepeated<ConfigurableAnim>>, mut counts: ResMut<Counts>| {
                 counts.repeated += 1;
@@ -753,10 +742,6 @@ fn test_debug_impls_without_animation_debug_bound() {
     struct NonDebugAnim;
 
     impl Animation for NonDebugAnim {
-        fn system() -> (impl bevy_ecs::schedule::ScheduleLabel, TickSystemConfigs) {
-            (Update, (|| {}).into_configs())
-        }
-
         fn configuration(&self) -> impl Into<AnimationConfiguration> {
             duration(1.0)
         }
@@ -809,7 +794,7 @@ fn tick_decoupled_secondary(mut q: Query<(&Tick<DecoupledAnim>, &mut MacroCounte
 }
 
 #[test]
-fn test_register_animation_and_default_system_impl() {
+fn test_register_animation_and_with_no_system() {
     #[derive(Resource, Default)]
     struct DefaultFinished(bool);
 
@@ -820,7 +805,7 @@ fn test_register_animation_and_default_system_impl() {
         )))
         .init_resource::<DefaultFinished>()
         .register_animation::<DefaultSystemAnim>()
-        .with_default_system()
+        .with_no_system()
         .register_animation::<DecoupledAnim>()
         .with_systems(
             PostUpdate,
@@ -942,6 +927,84 @@ fn test_register_animation_duplicate_panics() {
         .with_systems(Update, tick_decoupled_secondary);
 }
 
+#[test]
+#[allow(deprecated)]
+fn test_legacy_add_animation_and_system_trait() {
+    #[derive(Default)]
+    struct LegacyClock;
+
+    #[derive(Component, Default)]
+    struct LegacyHits(usize);
+
+    #[derive(Component)]
+    #[require(LegacyHits)]
+    struct LegacyDefaultAnim;
+
+    fn tick_legacy_default(mut q: Query<&mut LegacyHits, With<Tick<LegacyDefaultAnim>>>) {
+        for mut hits in &mut q {
+            hits.0 += 1;
+        }
+    }
+
+    impl Animation for LegacyDefaultAnim {
+        fn system() -> (impl bevy_ecs::schedule::ScheduleLabel, TickSystemConfigs) {
+            (Update, tick_legacy_default.into_configs())
+        }
+
+        fn configuration(&self) -> impl Into<AnimationConfiguration> {
+            forever()
+        }
+    }
+
+    #[derive(Component)]
+    #[require(LegacyHits)]
+    struct LegacyContextAnim;
+
+    fn tick_legacy_context(mut q: Query<&mut LegacyHits, With<Tick<LegacyContextAnim>>>) {
+        for mut hits in &mut q {
+            hits.0 += 1;
+        }
+    }
+
+    impl Animation for LegacyContextAnim {
+        fn system() -> (impl bevy_ecs::schedule::ScheduleLabel, TickSystemConfigs) {
+            (Update, tick_legacy_context.into_configs())
+        }
+
+        fn configuration(&self) -> impl Into<AnimationConfiguration> {
+            forever()
+        }
+    }
+
+    let mut app = App::new();
+    app.add_plugins(TimePlugin)
+        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+            20,
+        )))
+        .init_resource::<Time<LegacyClock>>()
+        .add_animation::<LegacyDefaultAnim>()
+        .add_animation_in_time_context::<LegacyContextAnim, LegacyClock>();
+
+    let e_default = app.world_mut().spawn(LegacyDefaultAnim).id();
+    let e_context = app.world_mut().spawn(LegacyContextAnim).id();
+
+    app.world_mut()
+        .resource_mut::<Time<LegacyClock>>()
+        .advance_by(Duration::from_millis(20));
+    app.update();
+
+    assert_eq!(app.world().get::<LegacyHits>(e_default).unwrap().0, 0);
+    assert_eq!(app.world().get::<LegacyHits>(e_context).unwrap().0, 1);
+
+    app.world_mut()
+        .resource_mut::<Time<LegacyClock>>()
+        .advance_by(Duration::ZERO);
+    app.update();
+
+    assert_eq!(app.world().get::<LegacyHits>(e_default).unwrap().0, 1);
+    assert_eq!(app.world().get::<LegacyHits>(e_context).unwrap().0, 1);
+}
+
 #[cfg(feature = "macros")]
 mod macro_tests {
     use core::{marker::PhantomData, time::Duration};
@@ -957,89 +1020,98 @@ mod macro_tests {
     use bevy_time::{Time, TimePlugin, TimeUpdateStrategy};
 
     use crate::{
-        Animation, AnimationAppExt, AnimationFinished, PersistentTick, Tick, animation, duration,
+        Animation, AnimationAppExt, AnimationFinished, PersistentTick, Tick, duration,
         duration_time,
     };
 
     #[derive(Component, Default)]
     struct MacroCounter(usize);
 
-    #[derive(Component)]
-    struct UnusedOtherAnim;
+    #[allow(deprecated)]
+    mod legacy_macro_tests {
+        use super::*;
+        use crate::animation;
 
-    #[derive(Component)]
-    struct NoPreludeAnim;
+        #[derive(Component)]
+        struct UnusedOtherAnim;
 
-    #[animation(config = duration_time(Duration::from_millis(50)))]
-    fn tick_no_prelude(
-        mut query: Query<(&Tick<NoPreludeAnim>, &mut MacroCounter), Without<Tick<UnusedOtherAnim>>>,
-    ) {
-        for (_, mut counter) in &mut query {
-            counter.0 += 1;
-        }
-    }
+        #[derive(Component)]
+        struct NoPreludeAnim;
 
-    #[derive(Component)]
-    struct GenericAnim<T, const N: usize>(PhantomData<T>);
-
-    #[animation(config = duration_time(Duration::from_millis(50)))]
-    fn tick_generic<T, const N: usize>(
-        mut query: Query<(&Tick<GenericAnim<T, N>>, &mut MacroCounter)>,
-    ) where
-        T: Send + Sync + 'static,
-    {
-        for (_, mut counter) in &mut query {
-            counter.0 += N;
-        }
-    }
-
-    #[derive(Component)]
-    #[require(PersistentTick<DefaultMacroAnim>)]
-    struct DefaultMacroAnim;
-
-    #[animation]
-    fn tick_default_macro(
-        mut query: Query<(&PersistentTick<DefaultMacroAnim>, &mut MacroCounter)>,
-    ) {
-        for (tick, mut counter) in &mut query {
-            if tick.is_some() {
+        #[animation(config = duration_time(Duration::from_millis(50)))]
+        fn tick_no_prelude(
+            mut query: Query<
+                (&Tick<NoPreludeAnim>, &mut MacroCounter),
+                Without<Tick<UnusedOtherAnim>>,
+            >,
+        ) {
+            for (_, mut counter) in &mut query {
                 counter.0 += 1;
             }
         }
-    }
 
-    #[test]
-    fn test_animation_macro_no_prelude_generics_and_without_filter() {
-        let mut app = App::new();
-        app.add_plugins(TimePlugin)
-            .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
-                25,
-            )))
-            .add_animation::<NoPreludeAnim>()
-            .add_animation::<GenericAnim<u32, 3>>()
-            .add_animation::<DefaultMacroAnim>();
+        #[derive(Component)]
+        struct GenericAnim<T, const N: usize>(PhantomData<T>);
 
-        let e1 = app
-            .world_mut()
-            .spawn((NoPreludeAnim, MacroCounter::default()))
-            .id();
-        let e2 = app
-            .world_mut()
-            .spawn((GenericAnim::<u32, 3>(PhantomData), MacroCounter::default()))
-            .id();
-        let e3 = app
-            .world_mut()
-            .spawn((DefaultMacroAnim, MacroCounter::default()))
-            .id();
-
-        // Frame 1: delta=0, Frames 2 & 3: 25ms + 25ms = 50ms
-        for _ in 0..3 {
-            app.update();
+        #[animation(config = duration_time(Duration::from_millis(50)))]
+        fn tick_generic<T, const N: usize>(
+            mut query: Query<(&Tick<GenericAnim<T, N>>, &mut MacroCounter)>,
+        ) where
+            T: Send + Sync + 'static,
+        {
+            for (_, mut counter) in &mut query {
+                counter.0 += N;
+            }
         }
 
-        assert_eq!(app.world().get::<MacroCounter>(e1).unwrap().0, 2);
-        assert_eq!(app.world().get::<MacroCounter>(e2).unwrap().0, 6);
-        assert_eq!(app.world().get::<MacroCounter>(e3).unwrap().0, 2);
+        #[derive(Component)]
+        #[require(PersistentTick<DefaultMacroAnim>)]
+        struct DefaultMacroAnim;
+
+        #[animation]
+        fn tick_default_macro(
+            mut query: Query<(&PersistentTick<DefaultMacroAnim>, &mut MacroCounter)>,
+        ) {
+            for (tick, mut counter) in &mut query {
+                if tick.is_some() {
+                    counter.0 += 1;
+                }
+            }
+        }
+
+        #[test]
+        fn test_animation_macro_no_prelude_generics_and_without_filter() {
+            let mut app = App::new();
+            app.add_plugins(TimePlugin)
+                .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+                    25,
+                )))
+                .add_animation::<NoPreludeAnim>()
+                .add_animation::<GenericAnim<u32, 3>>()
+                .add_animation::<DefaultMacroAnim>();
+
+            let e1 = app
+                .world_mut()
+                .spawn((NoPreludeAnim, MacroCounter::default()))
+                .id();
+            let e2 = app
+                .world_mut()
+                .spawn((GenericAnim::<u32, 3>(PhantomData), MacroCounter::default()))
+                .id();
+            let e3 = app
+                .world_mut()
+                .spawn((DefaultMacroAnim, MacroCounter::default()))
+                .id();
+
+            // Frame 1: delta=0, Frames 2 & 3: 25ms + 25ms = 50ms
+            for _ in 0..3 {
+                app.update();
+            }
+
+            assert_eq!(app.world().get::<MacroCounter>(e1).unwrap().0, 2);
+            assert_eq!(app.world().get::<MacroCounter>(e2).unwrap().0, 6);
+            assert_eq!(app.world().get::<MacroCounter>(e3).unwrap().0, 2);
+        }
     }
 
     #[derive(Component, Animation)]

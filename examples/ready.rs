@@ -11,7 +11,7 @@ fn main() -> AppExit {
         .register_animation::<ReadyLetter>()
         .with_systems(FixedUpdate, tick_ready_letter)
         .register_animation::<PleaseSpawnReady>()
-        .with_default_system()
+        .with_no_system()
         .add_systems(Startup, startup)
         .add_observer(please_spawn_ready)
         .run()

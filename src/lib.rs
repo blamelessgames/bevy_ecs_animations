@@ -100,7 +100,7 @@ pub use core::*;
 
 #[cfg(feature = "macros")]
 #[doc(hidden)]
-#[allow(missing_docs)]
+#[allow(missing_docs, deprecated)]
 pub mod __macro_exports {
     pub use bevy_app::Update;
     pub use bevy_ecs::schedule::{IntoScheduleConfigs, ScheduleLabel};
@@ -159,5 +159,9 @@ pub use bevy_ecs_animations_macros::Animation;
 /// }
 /// ```
 #[cfg(feature = "macros")]
+#[deprecated(
+    since = "0.20.4",
+    note = "use `#[derive(Animation)]` and `App::register_animation` instead; will be removed in 0.21.0"
+)]
 #[doc(inline)]
 pub use bevy_ecs_animations_macros::animation;

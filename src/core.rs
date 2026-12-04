@@ -80,56 +80,20 @@ pub use config::*;
 /// If you'd prefer to avoid insertion and removal costs for the `Tick` component, see
 /// [`PersistentTick`].
 ///
-/// The [`Animation`](derive@super::Animation) derive macro (or [`animation`](super::animation)
-/// attribute macro) can automatically implement this trait for most cases.
+/// The [`Animation`](derive@super::Animation) derive macro can automatically implement
+/// this trait for most cases.
 pub trait Animation: Component + 'static {
-    /// Optional default configuration for the animation's tick system when registered via
-    /// [`add_animation`](AnimationAppExt::add_animation),
-    /// [`add_animation_in_time_context`](AnimationAppExt::add_animation_in_time_context), or
-    /// [`AnimationBuilder::with_default_system`].
+    /// Deprecated: implement [`Animation`] with [`#[derive(Animation)]`](derive@super::Animation)
+    /// and pass systems directly to [`AnimationBuilder::with_systems`] instead.
     ///
     /// Defaults to a no-op system in [`Update`]. When using
     /// [`AnimationAppExt::register_animation`] with [`AnimationBuilder::with_systems`],
     /// this method is ignored and the systems passed to registration are used instead.
-    ///
-    /// Your system will be scheduled between this plugin's internal systems, one that prepares
-    /// your tick and one that clean things up, and all systems will be added to a type-specific
-    /// [`AnimationSystems`] [`SystemSet`] that is available for ordering relative to them.
-    ///
-    /// In a generic context the syntax is a little odd but bearable, you need to explicitly
-    /// call [`into_configs`](bevy_ecs::schedule::IntoScheduleConfigs::into_configs) on your
-    /// system
-    /// ```ignore
-    /// fn tick_system() { /* doing things */ }
-    ///
-    /// fn system() -> (impl ScheduleLabel, TickSystemConfigs) {
-    ///     (Update, tick_system.into_configs())
-    /// }
-    /// ```
-    ///
-    /// You have fairly broad control over the schedule's ordering constraints
-    /// ```ignore
-    /// fn system() -> (impl ScheduleLabel, TickSystemConfigs) {
-    ///     (
-    ///         SomeCustomSchedule,
-    ///         (
-    ///             tick_system.after(some_other_system),
-    ///             after_tick_system
-    ///         ).chain()
-    ///     )
-    /// }
-    /// ```
-    ///
-    /// However, run conditions attached directly to your tick system come with a caveat — they
-    /// only apply to your system, while the internal timeline systems will still run. To gate
-    /// the entire animation pipeline (tick preparation, your system, and cleanup) together, apply
-    /// `.run_if(...)` to [`AnimationSystems`] via [`App::configure_sets`] instead. You can also
-    /// control individual animations via [`AnimationController`] or
-    /// [commands](AnimationCommandsExt), or pause a dedicated [`Time`] context via
-    /// [`AnimationBuilder::in_time_context`].
-    ///
-    /// Note that [`TickSystemConfigs`] is just a nice type alias to make things
-    /// readable, there's nothing special about a tick system as far as this crate is concerned
+    #[deprecated(
+        since = "0.20.4",
+        note = "use `AnimationAppExt::register_animation` and `AnimationBuilder::with_systems` instead; will be removed in 0.21.0"
+    )]
+    #[allow(deprecated)]
     fn system() -> (impl ScheduleLabel, TickSystemConfigs) {
         (Update, (|| {}).into_configs())
     }
@@ -262,7 +226,11 @@ impl<A> Debug for PersistentTick<A> {
     }
 }
 
-/// A nice alias
+/// Deprecated type alias for boxed schedule configs used by [`Animation::system`].
+#[deprecated(
+    since = "0.20.4",
+    note = "pass systems directly to `AnimationBuilder::with_systems` instead; will be removed in 0.21.0"
+)]
 pub type TickSystemConfigs = ScheduleConfigs<ScheduleSystem>;
 
 #[derive(Resource)]
@@ -276,7 +244,7 @@ impl Default for AnimationRegistry {
 
 /// Builder returned by [`AnimationAppExt::register_animation`] to configure and finalize
 /// registration of an [`Animation`] component with an [`App`].
-#[must_use = "animations do nothing unless finalized with `.with_systems(...)` or `.with_default_system()`"]
+#[must_use = "animations do nothing unless finalized with `.with_systems(...)` or `.with_no_system()`"]
 pub struct AnimationBuilder<'a, A, C = ()> {
     app: &'a mut App,
     _marker: PhantomData<fn() -> (A, C)>,
@@ -304,10 +272,10 @@ impl<'a, A: Animation, C: Default + Send + Sync + 'static> AnimationBuilder<'a, 
         self.app
     }
 
-    /// Finalizes registration using [`Animation::system`].
-    pub fn with_default_system(self) -> &'a mut App {
-        let (schedule, system) = A::system();
-        self.with_systems(schedule, system)
+    /// Finalizes registration without any tick system, scheduling only timeline management
+    /// (for animations driven solely by observers or queries against `AnimationState`).
+    pub fn with_no_system(self) -> &'a mut App {
+        self.with_systems(Update, || {})
     }
 }
 
@@ -316,17 +284,25 @@ impl<'a, A: Animation, C: Default + Send + Sync + 'static> AnimationBuilder<'a, 
 pub trait AnimationAppExt {
     /// Registers a [`Component`] that implements [`Animation`] with your app, using
     /// [`Animation::system`] and the default [`Time`] context.
+    #[deprecated(
+        since = "0.20.4",
+        note = "use `App::register_animation` instead; will be removed in 0.21.0"
+    )]
     fn add_animation<A: Animation>(&mut self) -> &mut Self;
 
     /// Registers a [`Component`] that implements [`Animation`] with your app, using
     /// [`Animation::system`] and the supplied [`Time`] context.
+    #[deprecated(
+        since = "0.20.4",
+        note = "use `App::register_animation` with `AnimationBuilder::in_time_context` instead; will be removed in 0.21.0"
+    )]
     fn add_animation_in_time_context<A: Animation, C: Default + Send + Sync + 'static>(
         &mut self,
     ) -> &mut Self;
 
     /// Begins registering a [`Component`] that implements [`Animation`] with your app.
     /// Finish registration by calling [`AnimationBuilder::with_systems`] or
-    /// [`AnimationBuilder::with_default_system`].
+    /// [`AnimationBuilder::with_no_system`].
     ///
     /// ```
     /// use bevy::prelude::*;
@@ -377,10 +353,12 @@ fn setup_animation<A: Animation, C: Default + Send + Sync + 'static, M>(
 }
 
 impl AnimationAppExt for App {
+    #[allow(deprecated)]
     fn add_animation<A: Animation>(&mut self) -> &mut Self {
         self.add_animation_in_time_context::<A, ()>()
     }
 
+    #[allow(deprecated)]
     fn add_animation_in_time_context<A: Animation, C: Default + Send + Sync + 'static>(
         &mut self,
     ) -> &mut Self {
@@ -577,6 +555,7 @@ impl<A: Animation, C: Default + Send + Sync + 'static> Default for AnimationPlug
 }
 
 impl<A: Animation, C: Default + Send + Sync + 'static> Plugin for AnimationPlugin<A, C> {
+    #[allow(deprecated)]
     fn build(&self, app: &mut App) {
         let (schedule, tick_system) = A::system();
         setup_animation::<A, C, _>(app, schedule, tick_system);

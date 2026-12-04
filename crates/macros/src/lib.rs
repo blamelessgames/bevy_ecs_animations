@@ -18,6 +18,10 @@ fn crate_path() -> syn::Path {
     }
 }
 
+#[deprecated(
+    since = "0.20.4",
+    note = "use `#[derive(Animation)]` and `App::register_animation` instead; will be removed in 0.21.0"
+)]
 #[proc_macro_attribute]
 pub fn animation(attr: TokenStream, item: TokenStream) -> TokenStream {
     let args = parse_macro_input!(
@@ -100,6 +104,7 @@ pub fn animation(attr: TokenStream, item: TokenStream) -> TokenStream {
         #input_fn
 
         impl #impl_generics #root::__macro_exports::Animation for #anim_type #where_clause {
+            #[allow(deprecated)]
             fn system() -> (
                 impl #root::__macro_exports::ScheduleLabel,
                 #root::__macro_exports::TickSystemConfigs,

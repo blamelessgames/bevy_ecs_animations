@@ -13,6 +13,11 @@ While the animation is active, a Tick component is automatically added to the en
 
 Everything else — what you animate, how you react to progress, easing, state machines, etc. — is up to you.
 
+## Note: New registration style and deprecation notice
+As of `0.20.4`, defining an animation component and scheduling the systems that drive it are decoupled. Instead of attaching `#[animation]` to a tick system (or implementing `Animation::system`) and calling `add_animation` / `add_animation_in_time_context`, you now implement `Animation` directly on the component (typically with `#[derive(Animation)]` and an optional `#[animation(config = ...)]` attribute) and wire its schedule, optional time context, and systems at app setup via `register_animation` (ending with `with_systems` or `with_no_system`).
+
+The older `#[animation]` attribute macro, `Animation::system`, `TickSystemConfigs`, `add_animation`, and `add_animation_in_time_context` remain functional for now, are marked deprecated in `0.20.4`, and will be removed when the crate updates for Bevy `0.21.0`.
+
 ## How to use it
 (also see the examples)
 
